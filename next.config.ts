@@ -13,6 +13,12 @@ const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  images: {
+    // A partir do Next 16 a lista é obrigatória: o que não estiver aqui a API recusa.
+    // 60 é o fundo de céu, que fica atrás de um véu branco e não precisa de mais.
+    qualities: [60, 75],
+    formats: ["image/avif", "image/webp"],
+  },
   turbopack: {
     rules: {
       "*.css": {

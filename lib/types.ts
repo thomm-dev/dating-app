@@ -237,4 +237,7 @@ export type EventPerson = {
 export type FormState = {
   status: "idle" | "ok" | "error";
   message?: string;
+  // Para onde mandar a pessoa depois do sucesso. Hoje só a lista de espera usa, para o
+  // grupo do WhatsApp. Vem do servidor porque o link não pode estar no bundle do cliente.
+  redirectTo?: string;
 };

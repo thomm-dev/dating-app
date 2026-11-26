@@ -9,6 +9,10 @@
   --color-muted: #a3958f;
   --color-coral: #ff5a6e;
   --color-coral-deep: #d93a52;
+  /* Só a landing usa estes: ela é clara, o app continua escuro. Os dois azuis saem do
+     próprio céu do fundo, para o texto e os selos não brigarem com a foto. */
+  --color-sky: #2f7fd4;
+  --color-sky-deep: #17457e;
   --font-display: var(--font-fraunces);
   --font-sans: var(--font-manrope);
   --animate-story-progress: story-progress 5s linear forwards;
@@ -104,6 +108,13 @@ select {
 
 @utility pb-safe {
   padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* A landing é clara dentro de um app escuro: sem trocar o color-scheme aqui, o Safari
+   pinta o autofill e os controles do formulário como se o fundo ainda fosse preto. */
+@utility theme-light {
+  color-scheme: light;
+  color: var(--color-ink);
 }
 
 @utility scrollbar-none {

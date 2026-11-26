@@ -1,14 +1,19 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
-import { Field, FormMessage, inputClass } from "@/components/field";
+import { Field, FormMessage, inputClassLight } from "@/components/field";
 import { SubmitButton } from "@/components/submit-button";
+import { readAttribution, readReferrer } from "@/lib/attribution";
 import { maskPhone } from "@/lib/phone";
+import { trackLead } from "@/lib/track";
 import type { FormState } from "@/lib/types";
 import { joinWaitlist } from "./actions";
 
 const initialState: FormState = { status: "idle" };
+
+// Tempo entre a confirmação aparecer e o navegador sair para o grupo.
+const REDIRECT_DELAY_MS = 2500;
 
 export function WaitlistForm() {
   const [state, formAction] = useActionState(joinWaitlist, initialState);
@@ -18,18 +23,62 @@ export function WaitlistForm() {
   const [phone, setPhone] = useState("");
   const [consent, setConsent] = useState(false);
 
+  // A origem só existe no navegador: a landing é estática e sai do cache sem query string.
+  // Lida no envio, e não num efeito, porque é aí que ela precisa estar certa — e assim o
+  // formulário não re-renderiza só para preencher campo escondido.
+  function submit(formData: FormData) {
+    formData.set("attribution", JSON.stringify(readAttribution()));
+    formData.set("referrer", readReferrer());
+    return formAction(formData);
+  }
+
+  // Um cadastro, um evento: sem a trava, cada re-render do sucesso contaria um lead novo.
+  const counted = useRef(false);
+  useEffect(() => {
+    if (state.status !== "ok" || counted.current) return;
+    counted.current = true;
+    trackLead();
+  }, [state.status]);
+
+  const group = state.status === "ok" ? state.redirectTo : undefined;
+
+  useEffect(() => {
+    if (!group) return;
+    // A espera não é enfeite: o `fbq('track','Lead')` acabou de sair e uma navegação
+    // imediata cancelaria a requisição dele. Sem o evento, a campanha otimiza no escuro.
+    // Também dá tempo da pessoa ler a confirmação antes da tela trocar.
+    const timer = setTimeout(() => window.location.assign(group), REDIRECT_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [group]);
+
   if (state.status === "ok") {
     return (
-      <div className="rounded-3xl border border-line bg-surface p-6 text-center" role="status">
+      <div className="text-center" role="status">
         <CheckCircle2 className="mx-auto size-9 text-coral" aria-hidden />
-        <p className="mt-3 font-display text-xl font-semibold">Recebemos o seu cadastro</p>
-        <p className="mt-2 text-sm leading-relaxed text-muted">{state.message}</p>
+        <p className="mt-3 font-display text-xl font-semibold text-ink">
+          Recebemos o seu cadastro
+        </p>
+        <p className="mt-2 text-sm leading-relaxed text-ink/70">{state.message}</p>
+
+        {group ? (
+          <>
+            <p className="mt-5 text-sm text-ink/60">Levando você para o grupo no WhatsApp…</p>
+            {/* O link de verdade, e não só o temporizador: se a navegação automática for
+                bloqueada ou a pessoa não quiser esperar, ela ainda chega no grupo. */}
+            <a
+              href={group}
+              className="mt-3 inline-flex h-13 w-full items-center justify-center rounded-full bg-coral px-6 font-semibold text-ink transition active:scale-[0.98] hover:bg-coral-deep hover:text-cream"
+            >
+              Entrar no grupo agora
+            </a>
+          </>
+        ) : null}
       </div>
     );
   }
 
   return (
-    <form action={formAction} className="space-y-4 rounded-3xl border border-line bg-surface/80 p-5">
+    <form action={submit} className="space-y-4 text-left">
       <Field label="Nome">
         <input
           name="name"
@@ -39,7 +88,7 @@ export function WaitlistForm() {
           placeholder="Como você se chama"
           value={name}
           onChange={(event) => setName(event.target.value)}
-          className={inputClass}
+          className={inputClassLight}
         />
       </Field>
       <Field label="E-mail">
@@ -51,10 +100,10 @@ export function WaitlistForm() {
           placeholder="voce@email.com"
           value={email}
           onChange={(event) => setEmail(event.target.value)}
-          className={inputClass}
+          className={inputClassLight}
         />
       </Field>
-      <Field label="Telefone">
+      <Field label="WhatsApp">
         <input
           name="phone"
           type="tel"
@@ -64,7 +113,7 @@ export function WaitlistForm() {
           placeholder="(11) 91234-5678"
           value={phone}
           onChange={(event) => setPhone(maskPhone(event.target.value))}
-          className={inputClass}
+          className={inputClassLight}
         />
       </Field>
 
@@ -77,20 +126,20 @@ export function WaitlistForm() {
         className="absolute -left-[9999px] size-px opacity-0"
       />
 
-      <label className="flex items-start gap-3 text-sm leading-snug text-muted">
+      <label className="flex items-start gap-3 text-sm leading-snug text-ink/70">
         <input
           name="consent"
           type="checkbox"
           required
           defaultChecked={consent}
           onChange={(event) => setConsent(event.target.checked)}
-          className="mt-0.5 size-5 accent-coral"
+          className="mt-0.5 size-5 shrink-0 accent-coral"
         />
         Tenho 18 anos ou mais e aceito que meus dados sejam usados para analisar o meu cadastro.
       </label>
 
-      <FormMessage message={state.status === "error" ? state.message : undefined} />
-      <SubmitButton>Entrar na lista de espera</SubmitButton>
+      <FormMessage tone="light" message={state.status === "error" ? state.message : undefined} />
+      <SubmitButton>Participar</SubmitButton>
     </form>
   );
 }
