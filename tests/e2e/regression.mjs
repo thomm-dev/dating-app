@@ -70,22 +70,42 @@ watch(lp, "lp");
 await lp.goto(APP);
 await lp.waitForLoadState("networkidle");
 await shot(lp, "01-lp");
-check("LP tem o gradiente animado", (await lp.locator("main > .animate-brand-gradient:visible").count()) === 1);
+check("LP mostra o fundo de céu", (await lp.locator("main picture img").count()) === 1);
+
+// O formulário não fica mais na dobra: a LP tem um alvo só, e ele abre a folha.
+// Por testid, e não pelo rótulo: a chamada do botão é copy de campanha e muda sempre.
+await lp.locator('[data-testid="waitlist-cta"]').first().click();
+await lp.getByRole("dialog").waitFor();
+check("o botão abre a folha do cadastro", await lp.getByRole("dialog").isVisible());
 
 await lp.getByLabel("Nome").fill("João Pedro");
 await lp.getByLabel("E-mail").fill(EMAIL);
-await lp.getByLabel("Telefone").fill("1199");
+await lp.getByLabel("WhatsApp").fill("1199");
 await lp.getByRole("checkbox").check();
-await lp.getByRole("button", { name: "Entrar na lista de espera" }).click();
+// Pelo type, e não pelo rótulo: o texto do envio também é copy e já mudou uma vez.
+await lp.locator('form button[type="submit"]').click();
 await lp.locator('form [role="alert"]').waitFor();
 check("telefone inválido mostra erro", (await lp.locator('form [role="alert"]').innerText()).includes("DDD"));
 check("erro mantém o nome digitado", (await lp.getByLabel("Nome").inputValue()) === "João Pedro");
 check("erro mantém o aceite", await lp.getByRole("checkbox").isChecked());
 
-await lp.getByLabel("Telefone").fill("11912345678");
-await lp.getByRole("button", { name: "Entrar na lista de espera" }).click();
+// O sucesso leva a pessoa para o grupo. Interceptado: o teste não abre o WhatsApp de
+// verdade, só confirma que o navegador foi mandado para lá.
+await lp.route("https://chat.whatsapp.com/**", (route) =>
+  route.fulfill({ status: 200, contentType: "text/html", body: "<h1>grupo</h1>" }),
+);
+
+await lp.getByLabel("WhatsApp").fill("11912345678");
+await lp.locator('form button[type="submit"]').click();
 await lp.getByText("Recebemos o seu cadastro").waitFor();
 await shot(lp, "02-lp-sucesso");
+check(
+  "sucesso oferece o link do grupo",
+  (await lp.getByRole("link", { name: "Entrar no grupo agora" }).getAttribute("href")) ===
+    "https://chat.whatsapp.com/E2E-GRUPO-FALSO",
+);
+await lp.waitForURL(/chat\.whatsapp\.com/, { timeout: 15000 });
+check("sucesso redireciona para o grupo", lp.url().includes("chat.whatsapp.com"));
 check("cadastro entra como pendente", (await sql(`select status from waitlist where email='${EMAIL}'`))[0]?.status === "pending");
 
 // ---- admin
@@ -332,8 +352,18 @@ async function dismissMatch() {
     await matchPaywall.getByRole("button", { name: "Fechar" }).click();
     await matchPaywall.waitFor({ state: "hidden" });
   }
-  // O overlay entra animado e o Playwright só clica sozinho no que está parado.
-  await user.getByRole("button", { name: "Continuar" }).click({ force: true });
+  // `force` porque o overlay entra animado e o Playwright só clica sozinho no que está
+  // parado. Em troca, ele também não espera o elemento existir no instante do clique — e o
+  // React remonta este botão quando o deck avança por baixo, o que derrubava a regressão
+  // com "element was detached from the DOM". Insistir até o overlay sumir cobre os dois.
+  for (let attempt = 0; attempt < 10 && (await overlay.count()) > 0; attempt += 1) {
+    await user
+      .getByRole("button", { name: "Continuar" })
+      .click({ force: true, timeout: 3000 })
+      .catch(() => {});
+    await user.waitForTimeout(300);
+  }
+  await overlay.waitFor({ state: "hidden" });
   await user.waitForTimeout(350);
   return true;
 }
@@ -410,12 +440,19 @@ await user.locator("#pagar").click();
 await user.waitForURL("**/pro?status=ok");
 await user.getByText("Estamos confirmando").waitFor();
 await shot(user, "18-pro-confirmando");
-await user.getByText("Seu Pro está ativo.").waitFor({ timeout: 20000 });
+await user.getByText("Seu Pro vale até").waitFor({ timeout: 20000 });
 await shot(user, "19-pro-ativo");
 check("webhook liga o Pro e a tela atualiza sozinha", true);
 
-const row = await sql(`select status, subscription_id, customer_id from subscriptions where user_id='${userId}'`);
-check("assinatura guarda subs_ e cliente", row[0]?.status === "active" && row[0]?.subscription_id?.startsWith("subs_") && row[0]?.customer_id === "cust_fake", row);
+// Pré-pago: o que importa é a validade. Sem ela, quem pagou uma vez ficaria Pro para
+// sempre, porque cobrança avulsa nunca manda cancelamento.
+const prepaid = await sql(`select is_pro, pro_until, extract(epoch from (pro_until - now()))/86400 as dias from profiles where id='${userId}'`);
+check("pagamento avulso dá 30 dias de Pro", prepaid[0]?.is_pro === true && Number(prepaid[0]?.dias) > 29.5 && Number(prepaid[0]?.dias) < 30.5, prepaid);
+
+check("pré-pago oferece renovar, e não cancelar", (await user.getByRole("button", { name: "Renovar por mais 30 dias" }).count()) === 1 && (await user.getByRole("button", { name: "Cancelar assinatura" }).count()) === 0);
+
+const row = await sql(`select status, customer_id from subscriptions where user_id='${userId}'`);
+check("cobrança guarda o cliente", row[0]?.status === "active" && row[0]?.customer_id === "cust_fake", row);
 
 await user.goto(`${APP}/matches`);
 await user.waitForLoadState("networkidle");
@@ -441,6 +478,13 @@ check(
     (await proStoryRow.getByRole("listitem").count()) === 1,
 );
 
+// O cancelamento só existe no modelo recorrente, que a loja não consegue emitir hoje.
+// Montado direto no banco para a regra continuar coberta: Pro sem validade e uma
+// assinatura com subs_, que é o que `cancelPro` exige.
+const legacySubscriptionId = "subs_legado1";
+await sql(`update public.subscriptions set status='active', subscription_id='${legacySubscriptionId}' where user_id='${userId}'`);
+await sql(`update public.profiles set is_pro=true, pro_until=null where id='${userId}'`);
+
 await user.goto(`${APP}/pro`);
 await user.getByRole("button", { name: "Cancelar assinatura" }).click();
 await user.getByRole("button", { name: "Cancelar agora" }).waitFor();
@@ -457,7 +501,7 @@ check("webhooks responderam 200", hooks.length >= 2 && hooks.every(({ status }) 
 // Evento atrasado não reativa quem cancelou.
 const late = await fetch(`${BACKEND}/__webhook`, {
   method: "POST",
-  body: JSON.stringify({ event: "subscription.renewed", data: { subscription: { id: row[0].subscription_id } } }),
+  body: JSON.stringify({ event: "subscription.renewed", data: { subscription: { id: legacySubscriptionId } } }),
 });
 const lateProfile = await sql(`select is_pro from profiles where id='${userId}'`);
 check("renovação atrasada não reativa o Pro", (await late.json()).status === 200 && lateProfile[0].is_pro === false, lateProfile);

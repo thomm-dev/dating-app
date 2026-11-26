@@ -4,8 +4,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
   cancelSubscription,
-  createSubscriptionCheckout,
+  createOneOffCheckout,
   isAbacatePayConfigured,
+  missingAbacatePayConfig,
 } from "@/lib/abacatepay";
 import { requireMember } from "@/lib/dal";
 import { siteOrigin } from "@/lib/site";
@@ -25,8 +26,21 @@ const CANCEL_FAILED: FormState = {
 
 export async function startCheckout(): Promise<FormState> {
   const { user, profile } = await requireMember();
-  if (profile.is_pro) redirect("/pro");
-  if (!isAbacatePayConfigured()) return CHECKOUT_FAILED;
+
+  // Quem é Pro pré-pago PODE comprar de novo: é assim que se renova, e os dias que
+  // faltam são somados, não perdidos. Só quem tem Pro sem validade — assinatura
+  // recorrente antiga ou liberação da equipe — não tem o que comprar.
+  if (profile.is_pro && !profile.pro_until) redirect("/pro");
+  if (!isAbacatePayConfigured()) {
+    // Era o único caminho de falha sem log nenhum: em produção, uma variável faltando
+    // dava a mesma tela genérica e nenhum rastro para procurar.
+    console.error("startCheckout: configuração ausente —", missingAbacatePayConfig().join(", "));
+    return CHECKOUT_FAILED;
+  }
+
+  // A origem vai nos links de retorno do checkout. A API recusa o que não for URL
+  // absoluta, e em produção sem NEXT_PUBLIC_SITE_URL isto vira o host do proxy.
+  const origin = await siteOrigin();
 
   const admin = createAdminClient();
 
@@ -42,11 +56,12 @@ export async function startCheckout(): Promise<FormState> {
     return CHECKOUT_FAILED;
   }
 
-  const origin = await siteOrigin();
   let checkoutUrl: string;
 
   try {
-    const checkout = await createSubscriptionCheckout({
+    // Cobrança avulsa, não assinatura: a loja não tem os métodos que a recorrência exige.
+    // O acesso vence sozinho por `profiles.pro_until`, somado no webhook do pagamento.
+    const checkout = await createOneOffCheckout({
       externalId: row.id,
       userId: user.id,
       completionUrl: `${origin}/pro?status=ok`,

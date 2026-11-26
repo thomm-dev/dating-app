@@ -4,7 +4,12 @@ export const APP_DESCRIPTION =
   "Um lugar para jovens cristãos se conhecerem com calma e intenção.";
 
 // Só exibição. O valor cobrado é o do produto cadastrado na loja do AbacatePay.
-export const PRO_PRICE_LABEL = "R$ 9,97 por mês";
+// "por 30 dias", e não "por mês": o Pro é pré-pago e não renova sozinho. A loja não tem
+// cartão nem Pix Automático liberados, então não há recorrência para prometer.
+export const PRO_PRICE_LABEL = "R$ 9,97 por 30 dias";
+
+// Quanto tempo de Pro cada pagamento dá. Usado pelo webhook ao somar o período.
+export const PRO_PERIOD_DAYS = 30;
 
 export const THEME_COLOR = "#0d0a0b";
 

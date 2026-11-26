@@ -33,10 +33,25 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
 
   return {
     user,
-    profile: (data as Profile | null) ?? null,
+    profile: withProStatus(data as Profile | null),
     isAdmin: user.app_metadata?.role === "admin",
   };
 });
+
+/**
+ * O Pro é pré-pago e vence sozinho, mas `profiles.is_pro` continua true até alguém limpar
+ * (`public.expire_pro()`). Quem lê o perfil pelo app não pode depender dessa limpeza: aqui
+ * o booleano já chega corrigido, e todo `profile.is_pro` espalhado pelas telas acerta sem
+ * precisar saber que existe validade.
+ *
+ * Não escreve nada: o acesso a dados já está protegido no banco por `public.is_pro()`,
+ * que confere a validade dentro das políticas de RLS.
+ */
+function withProStatus(profile: Profile | null): Profile | null {
+  if (!profile?.is_pro || !profile.pro_until) return profile;
+  if (Date.parse(profile.pro_until) > Date.now()) return profile;
+  return { ...profile, is_pro: false };
+}
 
 // Tem conta e perfil, mas o perfil pode estar incompleto.
 export async function requireUser(): Promise<Member> {

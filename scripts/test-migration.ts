@@ -685,8 +685,87 @@ async function run() {
   check("assinatura só para o dono", mine.length === 1 && theirs.length === 0, { mine, theirs });
   await denied("usuário não grava assinatura", ids.ana, "update public.subscriptions set status = 'active'");
 
+  await testPrepaidPro();
+
   console.log(failures === 0 ? "\nTudo certo." : `\n${failures} falha(s).`);
   process.exit(failures === 0 ? 0 : 1);
+}
+
+// Pro pré-pago. Se estas regras falharem, quem pagou uma vez fica Pro para sempre de
+// graça — é o risco que a cobrança avulsa cria, já que ela nunca manda cancelamento.
+async function testPrepaidPro() {
+  const until = async (uid: string) =>
+    (await db.query<{ pro_until: Date | null; is_pro: boolean }>(
+      "select pro_until, is_pro from public.profiles where id = $1",
+      [uid],
+    )).rows[0];
+
+  const proFor = async (uid: string) => {
+    await db.query("select set_config('request.jwt.claims', $1, false)", [
+      JSON.stringify({ sub: uid, role: "authenticated" }),
+    ]);
+    return (await db.query<{ is_pro: boolean }>("select public.is_pro() as is_pro")).rows[0].is_pro;
+  };
+
+  await db.query("update public.profiles set is_pro = false, pro_until = null");
+
+  // Primeira compra: 30 dias a partir de agora.
+  await db.query("select public.grant_pro_days($1, 30)", [ids.ana]);
+  const first = await until(ids.ana);
+  const days = (first.pro_until!.getTime() - Date.now()) / 86400000;
+  check("pagamento dá 30 dias de Pro", first.is_pro && days > 29.9 && days < 30.1, days);
+  check("quem pagou tem acesso Pro", await proFor(ids.ana));
+
+  // Renovar antes de vencer soma ao que falta, em vez de jogar fora.
+  await db.query("select public.grant_pro_days($1, 30)", [ids.ana]);
+  const renewed = await until(ids.ana);
+  const total = (renewed.pro_until!.getTime() - Date.now()) / 86400000;
+  check("renovar antes de vencer soma os dias", total > 59.9 && total < 60.1, total);
+
+  // Vencido: o acesso cai na hora, mesmo com o booleano ainda ligado.
+  await db.query(
+    "update public.profiles set is_pro = true, pro_until = now() - interval '1 day' where id = $1",
+    [ids.ana],
+  );
+  check("vencido perde o acesso mesmo com is_pro ligado", (await proFor(ids.ana)) === false);
+
+  // A limpeza desliga o booleano que as outras telas leem.
+  const cleaned = (await db.query<{ expire_pro: number }>("select public.expire_pro()")).rows[0];
+  check("expire_pro desliga quem venceu", cleaned.expire_pro === 1, cleaned);
+  check("depois da limpeza o perfil não é mais Pro", (await until(ids.ana)).is_pro === false);
+
+  // Pro sem validade é o da equipe e a assinatura recorrente antiga: não pode expirar.
+  await db.query("update public.profiles set is_pro = true, pro_until = null where id = $1", [
+    ids.bruno,
+  ]);
+  const lifetime = (await db.query<{ expire_pro: number }>("select public.expire_pro()")).rows[0];
+  check("Pro sem validade não é expirado", lifetime.expire_pro === 0, lifetime);
+  check("Pro sem validade mantém o acesso", await proFor(ids.bruno));
+
+  await denied(
+    "usuário não se dá Pro sozinho",
+    ids.carlos,
+    "select public.grant_pro_days($1, 30)",
+    [ids.carlos],
+  );
+
+  // Quem chama de verdade é o webhook, com a chave de serviço. Fechar a função para
+  // PUBLIC sem abrir para o service_role deixaria o pagamento confirmar e o Pro não
+  // ligar — foi o que aconteceu, e o teste acima não pegava porque roda como superusuário.
+  await db.exec("set role service_role");
+  try {
+    await db.query("select public.grant_pro_days($1, 30)", [ids.dora]);
+    await db.query("select public.expire_pro()");
+    check("service_role consegue liberar e expirar o Pro", true);
+  } catch (error) {
+    check("service_role consegue liberar e expirar o Pro", false, String(error));
+  } finally {
+    await db.exec("reset role");
+  }
+
+  await db.query("reset role");
+  await db.query("select set_config('request.jwt.claims', null, false)");
+  await db.query("update public.profiles set is_pro = false, pro_until = null");
 }
 
 run().catch((error) => {

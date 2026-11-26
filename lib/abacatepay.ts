@@ -13,6 +13,23 @@ export function isAbacatePayConfigured() {
   return Boolean(process.env.ABACATEPAY_API_KEY && process.env.ABACATEPAY_PRO_PRODUCT_ID);
 }
 
+/**
+ * Quais variáveis estão faltando. Nunca devolve valor nenhum — só o nome do que não foi
+ * preenchido, para o log poder dizer o que está errado sem vazar a chave.
+ *
+ * Existe porque a tela mostra "Não deu para abrir o pagamento" para quatro causas
+ * diferentes. Em produção, sem isto, uma variável faltando não deixava rastro nenhum.
+ */
+export function missingAbacatePayConfig(): string[] {
+  const missing: string[] = [];
+  if (!process.env.ABACATEPAY_API_KEY) missing.push("ABACATEPAY_API_KEY");
+  if (!process.env.ABACATEPAY_PRO_PRODUCT_ID) missing.push("ABACATEPAY_PRO_PRODUCT_ID");
+  return missing;
+}
+
+// O suficiente para ler a mensagem da API sem despejar uma página de erro inteira no log.
+const MAX_ERROR_BODY = 400;
+
 async function post<T>(path: string, body: unknown): Promise<T> {
   const response = await fetch(`${apiUrl()}${path}`, {
     method: "POST",
@@ -24,16 +41,58 @@ async function post<T>(path: string, body: unknown): Promise<T> {
     cache: "no-store",
   });
 
-  const json = (await response.json().catch(() => null)) as {
-    data: T;
-    error: unknown;
-    success: boolean;
-  } | null;
+  // Texto antes de JSON: quando a resposta não é JSON — página de erro do proxy, 502 em
+  // HTML, rota errada — o `.json()` falhava e o log dizia só `null`, escondendo a causa.
+  const raw = await response.text().catch(() => "");
+
+  let json: { data: T; error: unknown; success: boolean } | null = null;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    json = null;
+  }
 
   if (!response.ok || !json?.success) {
-    throw new Error(`AbacatePay ${path}: ${response.status} ${JSON.stringify(json?.error ?? null)}`);
+    // A chave não aparece aqui: só vão o que mandamos como rota, o status e o corpo da
+    // resposta. É este texto que diz se o problema é versão da chave, permissão da chave
+    // ou assinatura não liberada na conta.
+    throw new Error(
+      `AbacatePay ${path}: HTTP ${response.status} — ${raw.slice(0, MAX_ERROR_BODY) || "(resposta vazia)"}`,
+    );
   }
   return json.data;
+}
+
+// Cartão e Pix Automático são liberados loja a loja no AbacatePay, e não existe rota na
+// API para perguntar o que está liberado: a única forma de descobrir é o checkout falhar
+// com "<METHOD> is not available for this store". Por isso o método é variável de
+// ambiente — trocar não pode exigir deploy enquanto a liberação não sai.
+const VALID_METHODS = new Set(["CARD", "PIX"]);
+
+// Provisório. O padrão era CARD, mas a loja ainda não tem cartão ativado em produção e o
+// checkout morria em 400 "CARD is not available for this store". Volte para CARD assim que
+// o cartão for liberado no painel (Financeiro → Cartão) — é a única forma que o AbacatePay
+// aceita parcelamento, Apple Pay e Google Pay.
+const DEFAULT_METHODS = ["PIX"];
+
+export function paymentMethods(raw = process.env.ABACATEPAY_METHODS): string[] {
+  const parsed = raw
+    ?.split(",")
+    .map((method) => method.trim().toUpperCase())
+    .filter(Boolean);
+
+  if (!parsed?.length) return DEFAULT_METHODS;
+
+  const invalid = parsed.filter((method) => !VALID_METHODS.has(method));
+  if (invalid.length) {
+    // Um valor inventado derrubaria todo checkout com 422. Melhor ignorar e seguir no
+    // padrão: o log diz o que foi recusado.
+    console.error("ABACATEPAY_METHODS tem valor inválido, usando o padrão:", invalid.join(", "));
+    return DEFAULT_METHODS;
+  }
+
+  // Sem duplicatas e em ordem estável, para a requisição não variar à toa.
+  return [...new Set(parsed)];
 }
 
 export function createSubscriptionCheckout(input: {
@@ -47,7 +106,37 @@ export function createSubscriptionCheckout(input: {
     externalId: input.externalId,
     completionUrl: input.completionUrl,
     returnUrl: input.returnUrl,
-    methods: ["CARD"],
+    methods: paymentMethods(),
+    metadata: { userId: input.userId },
+  });
+}
+
+/**
+ * Cobrança avulsa: uma vez, sem recorrência. É o que a loja consegue emitir hoje, já que
+ * nem cartão nem Pix Automático estão liberados — ambos são exigidos por
+ * `/subscriptions/create`.
+ *
+ * Diferenças que importam em relação à assinatura:
+ * - rota e permissão de chave diferentes (`CHECKOUT:CREATE`, não `SUBSCRIPTION:CREATE`);
+ * - o produto precisa ser avulso, sem ciclo de cobrança;
+ * - não existe cancelamento: o acesso vence sozinho, por isso `profiles.pro_until`.
+ *
+ * `externalId` é reaproveitado pela API: se a loja já tem um checkout com o mesmo valor,
+ * ela devolve aquele e ignora os dados novos. Aqui ele é o id da linha de `subscriptions`,
+ * que nasce novo a cada tentativa, então isso não nos atinge.
+ */
+export function createOneOffCheckout(input: {
+  externalId: string;
+  userId: string;
+  completionUrl: string;
+  returnUrl: string;
+}) {
+  return post<{ id: string; url: string }>("/checkouts/create", {
+    items: [{ id: process.env.ABACATEPAY_PRO_PRODUCT_ID, quantity: 1 }],
+    externalId: input.externalId,
+    completionUrl: input.completionUrl,
+    returnUrl: input.returnUrl,
+    methods: paymentMethods(),
     metadata: { userId: input.userId },
   });
 }

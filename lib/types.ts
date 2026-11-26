@@ -16,6 +16,9 @@ export type Profile = {
   video_path: string | null;
   photo_paths: string[];
   is_pro: boolean;
+  // Até quando o Pro vale. null = sem validade (Pro dado pelo admin, ou assinatura
+  // recorrente antiga, que o provedor encerra por webhook).
+  pro_until: string | null;
   state: string | null;
   city: string | null;
   neighborhood: string | null;

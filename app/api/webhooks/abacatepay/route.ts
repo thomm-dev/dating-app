@@ -2,6 +2,7 @@ import { after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { verifyWebhookSecret, verifyWebhookSignature } from "@/lib/abacatepay";
+import { PRO_PERIOD_DAYS } from "@/lib/config";
 import { emailLayout, sendEmailToUser } from "@/lib/email";
 import { siteOrigin } from "@/lib/site";
 import { closeSubscription } from "@/lib/subscriptions";
@@ -104,9 +105,27 @@ async function activate(admin: SupabaseClient, row: SubscriptionRow, data: Json)
     .eq("id", row.id);
   if (error) throw error;
 
+  // `frequency` separa os dois mundos: o mesmo evento `checkout.completed` chega tanto
+  // para a cobrança avulsa quanto para a parcela de uma assinatura.
+  const oneOff = asText(asObject(data.checkout).frequency) === "ONE_TIME";
+
+  if (oneOff) {
+    // Pré-pago: soma o período. A função resolve no banco o caso de quem renova antes de
+    // vencer, e a reentrega do mesmo evento não soma duas vezes porque `payment_events`
+    // já barra o que tem `processed_at`.
+    const { error: grantError } = await admin.rpc("grant_pro_days", {
+      p_user_id: row.user_id,
+      p_days: PRO_PERIOD_DAYS,
+    });
+    if (grantError) throw grantError;
+    return;
+  }
+
+  // Recorrente: sem validade, como antes. Quem encerra é o provedor, pelo webhook de
+  // cancelamento. Só volta a acontecer se a loja liberar cartão ou Pix Automático.
   const { error: profileError } = await admin
     .from("profiles")
-    .update({ is_pro: true })
+    .update({ is_pro: true, pro_until: null })
     .eq("id", row.user_id);
   if (profileError) throw profileError;
 }

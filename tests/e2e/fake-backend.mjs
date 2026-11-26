@@ -57,6 +57,8 @@ const APP_ENV = {
   NEXT_PUBLIC_VAPID_PUBLIC_KEY: vapid.publicKey,
   VAPID_PRIVATE_KEY: vapid.privateKey,
   VAPID_SUBJECT: "mailto:teste@exemplo.com",
+  // A regressão intercepta este endereço: o navegador do teste nunca sai da máquina.
+  WHATSAPP_GROUP_URL: "https://chat.whatsapp.com/E2E-GRUPO-FALSO",
 };
 
 // ---- banco
@@ -119,6 +121,7 @@ function lit(value) {
 }
 
 const SCALAR_FUNCTIONS = [
+  "grant_pro_days",
   "record_swipe",
   "is_member",
   "is_pro",
@@ -552,9 +555,10 @@ async function handleAbacate(req, res, url, rawBody) {
     return sendJson(res, 401, { data: null, error: "Unauthorized", success: false });
   }
 
-  if (route === "/subscriptions/create") {
+  // Os dois criam um checkout; o que muda é o webhook que a página de pagamento dispara.
+  if (route === "/subscriptions/create" || route === "/checkouts/create") {
     const id = `bill_${crypto.randomUUID().slice(0, 8)}`;
-    checkouts.set(id, body);
+    checkouts.set(id, { ...body, oneOff: route === "/checkouts/create" });
     return sendJson(res, 200, {
       data: { id, url: `http://localhost:${PORT}/fake-checkout/${id}` },
       error: null,
@@ -578,17 +582,42 @@ function handleCheckoutPage(req, res, url) {
   if (!checkout) return sendJson(res, 404, { message: "checkout não existe" });
 
   if (req.method === "POST") {
+    // Cobrança avulsa e parcela de assinatura chegam no mesmo evento `checkout.completed`:
+    // quem separa é `frequency`. O formato segue o exemplo da documentação.
+    const payload = checkout.oneOff
+      ? {
+          event: "checkout.completed",
+          data: {
+            checkout: {
+              id,
+              externalId: checkout.externalId,
+              amount: 997,
+              paidAmount: 997,
+              status: "PAID",
+              methods: ["PIX"],
+              frequency: "ONE_TIME",
+              customerId: "cust_fake",
+              metadata: checkout.metadata ?? null,
+            },
+            customer: { id: "cust_fake", name: "Pagador Falso" },
+          },
+        }
+      : {
+          event: "subscription.completed",
+          data: {
+            subscription: {
+              id: `subs_${id.slice(5)}`,
+              amount: 1990,
+              status: "ACTIVE",
+              method: "CARD",
+              checkoutId: id,
+              customerId: "cust_fake",
+            },
+          },
+        };
+
     setTimeout(() => {
-      sendWebhook("subscription.completed", {
-        subscription: {
-          id: `subs_${id.slice(5)}`,
-          amount: 1990,
-          status: "ACTIVE",
-          method: "CARD",
-          checkoutId: id,
-          customerId: "cust_fake",
-        },
-      }).catch(console.error);
+      sendWebhook(payload.event, payload.data).catch(console.error);
     }, WEBHOOK_DELAY_MS);
     res.writeHead(303, { Location: checkout.completionUrl });
     res.end();

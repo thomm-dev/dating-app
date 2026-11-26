@@ -12,13 +12,21 @@ const initialState: FormState = { status: "idle" };
 const REFRESH_INTERVAL_MS = 4000;
 const MAX_REFRESHES = 15;
 
-export function CheckoutForm({ available }: { available: boolean }) {
+// `label` porque o mesmo formulário serve para quem nunca pagou e para quem está
+// renovando: é a mesma cobrança avulsa, só muda o que o botão diz.
+export function CheckoutForm({
+  available,
+  label = "Assinar o Pro",
+}: {
+  available: boolean;
+  label?: string;
+}) {
   const [state, formAction] = useActionState(startCheckout, initialState);
 
   return (
     <form action={formAction} className="space-y-3">
       <FormMessage message={state.status === "error" ? state.message : undefined} />
-      <SubmitButton disabled={!available}>Assinar o Pro</SubmitButton>
+      <SubmitButton disabled={!available}>{label}</SubmitButton>
       {!available && (
         <p className="text-center text-xs text-muted">As assinaturas abrem em breve.</p>
       )}

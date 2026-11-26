@@ -1,4 +1,4 @@
-import { ChevronDown, Crown, MessageCircle, UsersRound } from "lucide-react";
+import { Bookmark, ChevronDown, Crown, MessageCircle, Ticket, UsersRound } from "lucide-react";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { BackButton } from "@/components/back-button";
@@ -23,11 +23,28 @@ const BENEFITS = [
     title: "Entre no grupo no WhatsApp",
     text: "Participe de grupos exclusivos com pessoas que compartilham seus interesses.",
   },
+  {
+    icon: Ticket,
+    title: "Eventos e Sorteios Exclusivos",
+    text: "Participe de sorteios e eventos com a comunidade.",
+  },
+  {
+    icon: Bookmark,
+    title: "Acesso a estudos Bíblicos",
+    text: "Estude a palavra de Deus com outros membros da comunidade sob o mesmo propósito.",
+  }
 ];
 
 // Onde o navegador não anima ::details-content, o item só abre sem transição.
 const accordionClass =
   "group rounded-3xl bg-surface [interpolate-size:allow-keywords] details-content:h-0 details-content:overflow-clip details-content:transition-[height,content-visibility] details-content:transition-discrete details-content:duration-200 open:details-content:h-auto motion-reduce:details-content:transition-none";
+
+// Data curta, sem hora: o que a pessoa precisa saber é o dia em que o acesso acaba.
+function formatProUntil(value: string) {
+  return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "long" }).format(
+    new Date(value),
+  );
+}
 
 async function Plan({ searchParams }: { searchParams: PageProps<"/pro">["searchParams"] }) {
   const [{ user, profile }, params] = await Promise.all([requireMember(), searchParams]);
@@ -42,6 +59,20 @@ async function Plan({ searchParams }: { searchParams: PageProps<"/pro">["searchP
     .maybeSingle();
 
   if (profile.is_pro) {
+    // Três origens de Pro, e cada uma termina de um jeito diferente:
+    // pré-pago vence na data, recorrente antigo se cancela, e o da equipe não expira.
+    if (profile.pro_until) {
+      return (
+        <div className="space-y-3">
+          <p className="rounded-3xl bg-surface p-5 text-center text-sm font-semibold text-cream">
+            Seu Pro vale até {formatProUntil(profile.pro_until)}.
+          </p>
+          {/* Renovar antes de vencer não perde os dias que faltam: o período é somado. */}
+          <CheckoutForm available={isAbacatePayConfigured()} label="Renovar por mais 30 dias" />
+        </div>
+      );
+    }
+
     return (
       <div className="space-y-3">
         <p className="rounded-3xl bg-surface p-5 text-center text-sm font-semibold text-cream">
@@ -77,7 +108,11 @@ export default function ProPage({ searchParams }: PageProps<"/pro">) {
           </span>
           <div className="ml-4 text-left">
             <h1 className="font-display text-4xl font-semibold">{APP_NAME} Pro</h1>
-            <p className="mt-2 text-sm leading-relaxed text-muted">{PRO_PRICE_LABEL}. Cancele quando quiser.</p>
+            {/* Não promete renovação: o pré-pago não renova sozinho, e "cancele quando quiser"
+                deixaria a pessoa procurando um cancelamento que não existe. */}
+            <p className="mt-2 text-sm leading-relaxed text-muted">
+              {PRO_PRICE_LABEL}. Veja os benefícios e aproveite o acesso exclusivo.
+            </p>
           </div>
         </div>
         <ul className="mt-8 space-y-3">
