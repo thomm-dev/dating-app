@@ -12,7 +12,8 @@ export function Analytics() {
   return (
     <>
       {PIXEL_ID ? (
-        <Script id="meta-pixel" strategy="afterInteractive">
+        <>
+          <Script id="meta-pixel" strategy="afterInteractive">
           {`!function(f,b,e,v,n,t,s)
 {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
 n.callMethod.apply(n,arguments):n.queue.push(arguments)};
@@ -22,7 +23,20 @@ t.src=v;s=b.getElementsByTagName(e)[0];
 s.parentNode.insertBefore(t,s)}(window,document,'script',
 'https://connect.facebook.net/en_US/fbevents.js');
 fbq('init','${PIXEL_ID}');fbq('track','PageView');`}
-        </Script>
+          </Script>
+          {/* Quem navega sem JavaScript não executa o snippet acima. A imagem registra ao
+              menos o PageView — é o mesmo fallback que o painel da Meta entrega junto com
+              o código do pixel. */}
+          <noscript>
+            <img
+              height="1"
+              width="1"
+              alt=""
+              style={{ display: "none" }}
+              src={`https://www.facebook.com/tr?id=${PIXEL_ID}&ev=PageView&noscript=1`}
+            />
+          </noscript>
+        </>
       ) : null}
 
       {GA_ID ? (
