@@ -45,3 +45,7 @@ next-env.d.ts
 
 # cache do CLI do Supabase
 /supabase/.temp/
+
+# Moldes de LP exportados de fora do projeto. Servem de referência para montar as
+# páginas em React; o HTML em si não entra no build.
+agape_landing_page*.html
