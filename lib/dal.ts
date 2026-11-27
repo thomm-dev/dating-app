@@ -58,6 +58,9 @@ export async function requireUser(): Promise<Member> {
   const viewer = await getViewer();
   if (!viewer) redirect("/entrar");
   if (!viewer.profile) redirect(viewer.isAdmin ? "/admin" : "/entrar?erro=sem-acesso");
+  // A RLS já nega os dados de quem está bloqueado; sem isto a pessoa ficaria navegando
+  // por telas vazias sem entender o motivo.
+  if (viewer.profile.blocked_at) redirect("/entrar?erro=bloqueado");
   return viewer as Member;
 }
 

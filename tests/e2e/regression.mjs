@@ -106,7 +106,10 @@ check(
 );
 await lp.waitForURL(/chat\.whatsapp\.com/, { timeout: 15000 });
 check("sucesso redireciona para o grupo", lp.url().includes("chat.whatsapp.com"));
-check("cadastro entra como pendente", (await sql(`select status from waitlist where email='${EMAIL}'`))[0]?.status === "pending");
+// Sem aprovação humana: o cadastro já sai aprovado e com convite emitido na hora.
+const signedUp = await sql(`select status, invite_token_hash, approved_at from waitlist where email='${EMAIL}'`);
+check("cadastro já sai aprovado, sem passar por admin", signedUp[0]?.status === "approved", signedUp);
+check("convite é emitido no próprio cadastro", Boolean(signedUp[0]?.invite_token_hash && signedUp[0]?.approved_at), signedUp);
 
 // ---- admin
 const adminContext = await browser.newContext(mobile);
@@ -131,7 +134,11 @@ await admin.waitForURL("**/admin");
 await admin.getByText("João Pedro").waitFor();
 await shot(admin, "04-admin");
 
-await admin.getByRole("listitem").filter({ hasText: "João Pedro" }).getByRole("button", { name: "Aprovar" }).click();
+check("painel não oferece mais aprovar", (await admin.getByRole("button", { name: "Aprovar" }).count()) === 0);
+
+// O token só existe em claro no momento em que é gerado: o banco guarda o hash. Para o
+// teste seguir até a criação de senha, reemite o link pelo painel.
+await admin.getByRole("listitem").filter({ hasText: "João Pedro" }).getByRole("button", { name: "Gerar novo link" }).click();
 await admin.getByRole("dialog").waitFor();
 await shot(admin, "05-admin-convite");
 const inviteUrl = await admin.getByLabel("Link do convite").inputValue();
@@ -145,17 +152,17 @@ await insertWaitlist("Recusada Silva", `recusada.${stamp}@exemplo.com`, "5511911
 await insertWaitlist("Nova Tentativa", `nova.${stamp}@exemplo.com`, "5511922222222");
 await admin.reload();
 
-await admin.getByRole("listitem").filter({ hasText: "Recusada Silva" }).getByRole("button", { name: "Recusar" }).click();
+await admin.getByRole("listitem").filter({ hasText: "Recusada Silva" }).getByRole("button", { name: "Bloquear" }).click();
 await admin.getByText("Recusada Silva").waitFor({ state: "hidden" });
 const rejected = await sql(`select status from waitlist where email='recusada.${stamp}@exemplo.com'`);
-check("recusar marca a pessoa", rejected[0].status === "rejected", rejected);
+check("bloquear tira quem ainda não tem conta", rejected[0].status === "rejected", rejected);
 
-await admin.getByRole("listitem").filter({ hasText: "Nova Tentativa" }).getByRole("button", { name: "Aprovar" }).click();
+await admin.getByRole("listitem").filter({ hasText: "Nova Tentativa" }).getByRole("button", { name: "Gerar novo link" }).click();
 await admin.getByRole("dialog").waitFor();
 const firstLink = await admin.getByLabel("Link do convite").inputValue();
 await admin.getByRole("button", { name: "Fechar" }).click();
 await admin.getByRole("link", { name: /Aprovados/ }).click();
-await admin.waitForURL("**/admin?status=approved");
+await admin.waitForURL("**/admin?status=aprovados");
 await admin.getByRole("listitem").filter({ hasText: "Nova Tentativa" }).getByRole("button", { name: "Gerar novo link" }).click();
 await admin.getByRole("dialog").waitFor();
 const secondLink = await admin.getByLabel("Link do convite").inputValue();
@@ -368,12 +375,26 @@ async function dismissMatch() {
   return true;
 }
 async function likeCards(total) {
-  for (let liked = 0; liked < total; ) {
+  // O teto existe só para a falha aparecer como falha, e não como laço infinito.
+  const maxAttempts = total * 6;
+
+  for (let liked = 0, attempts = 0; liked < total; attempts += 1) {
+    if (attempts >= maxAttempts) throw new Error(`likeCards travou com ${liked}/${total}`);
     if (await dismissMatch()) continue;
-    await user.getByRole("button", { name: "Curtir" }).click();
+
+    try {
+      await user.getByRole("button", { name: "Curtir" }).click({ timeout: 5000 });
+    } catch {
+      // O overlay de match é modal e pode abrir entre a verificação acima e o clique.
+      // Quando isso acontece ele cobre o deck e engole o ponteiro, e o clique nunca
+      // chega no botão. Voltar ao topo do laço fecha o overlay e tenta de novo.
+      continue;
+    }
+
     liked += 1;
     await user.waitForTimeout(650);
   }
+
   await user.waitForTimeout(800);
   await dismissMatch();
 }
@@ -518,7 +539,7 @@ const forged = await fetch(`${APP}/api/webhooks/abacatepay?webhookSecret=errado`
 check("webhook sem segredo é recusado", forged.status === 401, forged.status);
 
 // ---- Pro liberado pelo admin
-await admin.goto(`${APP}/admin?status=activated`);
+await admin.goto(`${APP}/admin?status=ativos`);
 const joaoRow = admin.getByRole("listitem").filter({ hasText: "João Pedro" });
 await joaoRow.getByRole("button", { name: "Liberar Pro" }).click();
 await joaoRow.getByRole("button", { name: "Tirar Pro" }).waitFor();

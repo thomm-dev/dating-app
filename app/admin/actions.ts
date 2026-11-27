@@ -2,12 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { after } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/dal";
-import { emailLayout, sendEmail } from "@/lib/email";
-import { createInvite } from "@/lib/invite";
-import { siteOrigin } from "@/lib/site";
+import { issueInvite } from "@/lib/invite";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export type AdminResult = { ok: true; inviteUrl?: string } | { ok: false; message: string };
@@ -16,65 +13,75 @@ const idSchema = z.uuid();
 
 const FAILED: AdminResult = { ok: false, message: "Não deu para salvar. Tente de novo." };
 
-// Serve para aprovar e para gerar um link novo: o hash anterior deixa de valer.
-export async function approveEntry(id: string): Promise<AdminResult> {
+// Não aprova mais nada: o cadastro já sai aprovado. Continua existindo para reemitir o
+// link de quem não recebeu ou deixou vencer. O hash anterior deixa de valer.
+export async function resendInvite(id: string): Promise<AdminResult> {
   await requireAdmin();
 
   const parsed = idSchema.safeParse(id);
   if (!parsed.success) return FAILED;
 
-  const invite = createInvite();
-  const { data, error } = await createAdminClient()
+  const invite = await issueInvite(parsed.data);
+  if (!invite) return FAILED;
+
+  revalidatePath("/admin");
+  return { ok: true, inviteUrl: invite.url };
+}
+
+/**
+ * Tira ou devolve o acesso de alguém. Sem a fila de aprovação, é a única forma de lidar
+ * com perfil falso ou abusivo.
+ *
+ * Bloqueia, não apaga: `profiles.blocked_at` derruba `public.is_member()`, e com ela as
+ * políticas de RLS do app inteiro. Conversas, matches e denúncias continuam no banco —
+ * apagar a conta levaria tudo junto e não daria para voltar atrás.
+ *
+ * Quem ainda não criou conta não tem perfil para bloquear: aí vale recusar a linha da
+ * lista de espera, que também invalida o convite em aberto.
+ */
+export async function setBlocked(entryId: string, blocked: boolean): Promise<AdminResult> {
+  await requireAdmin();
+
+  const parsed = idSchema.safeParse(entryId);
+  if (!parsed.success) return FAILED;
+
+  const admin = createAdminClient();
+  const { data: entry, error: readError } = await admin
     .from("waitlist")
-    .update({
-      status: "approved",
-      invite_token_hash: invite.hash,
-      invite_expires_at: invite.expiresAt,
-      approved_at: new Date().toISOString(),
-    })
+    .select("id, status, user_id")
     .eq("id", parsed.data)
-    .neq("status", "activated")
-    .select("id, email")
     .maybeSingle();
 
-  if (error || !data) {
-    if (error) console.error("approveEntry", error);
+  if (readError || !entry) {
+    if (readError) console.error("setBlocked read", readError);
     return FAILED;
   }
 
-  const inviteUrl = `${await siteOrigin()}/convite/${invite.token}`;
-  after(() =>
-    sendEmail(data.email, {
-      subject: "Seu acesso foi aprovado",
-      text: `Sua entrada no Ágape foi aprovada. Crie sua senha pelo link: ${inviteUrl}`,
-      html: emailLayout({
-        preheader: "Seu acesso ao Ágape foi aprovado.",
-        title: "Acesso aprovado",
-        paragraphs: ["Sua entrada no Ágape foi aprovada.", "Crie sua senha para acessar o app."],
-        button: { label: "Criar minha senha", url: inviteUrl },
-      }),
-    }),
-  );
+  if (entry.user_id) {
+    const { error } = await admin
+      .from("profiles")
+      .update({ blocked_at: blocked ? new Date().toISOString() : null })
+      .eq("id", entry.user_id);
+    if (error) {
+      console.error("setBlocked profile", error);
+      return FAILED;
+    }
+  }
 
-  revalidatePath("/admin");
-  return { ok: true, inviteUrl };
-}
-
-export async function rejectEntry(id: string): Promise<AdminResult> {
-  await requireAdmin();
-
-  const parsed = idSchema.safeParse(id);
-  if (!parsed.success) return FAILED;
-
-  const { error } = await createAdminClient()
-    .from("waitlist")
-    .update({ status: "rejected", invite_token_hash: null, invite_expires_at: null })
-    .eq("id", parsed.data)
-    .neq("status", "activated");
-
-  if (error) {
-    console.error("rejectEntry", error);
-    return FAILED;
+  // Sem conta ainda: recusar a linha é o que impede o convite aberto de ser usado.
+  if (!entry.user_id) {
+    const { error } = await admin
+      .from("waitlist")
+      .update(
+        blocked
+          ? { status: "rejected", invite_token_hash: null, invite_expires_at: null }
+          : { status: "pending" },
+      )
+      .eq("id", parsed.data);
+    if (error) {
+      console.error("setBlocked waitlist", error);
+      return FAILED;
+    }
   }
 
   revalidatePath("/admin");

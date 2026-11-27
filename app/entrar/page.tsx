@@ -20,6 +20,9 @@ async function Gate({ searchParams }: { searchParams: PageProps<"/entrar">["sear
   if (params.erro === "sem-acesso") {
     return <FormMessage message="Essa conta ainda não tem acesso ao app." />;
   }
+  if (params.erro === "bloqueado") {
+    return <FormMessage message="Essa conta foi bloqueada. Fale com a nossa equipe." />;
+  }
   return null;
 }
 

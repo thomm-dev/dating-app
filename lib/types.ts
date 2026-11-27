@@ -19,6 +19,9 @@ export type Profile = {
   // Até quando o Pro vale. null = sem validade (Pro dado pelo admin, ou assinatura
   // recorrente antiga, que o provedor encerra por webhook).
   pro_until: string | null;
+  // Quando a equipe bloqueou o perfil. null = ativo. O bloqueio de verdade acontece na
+  // RLS, por `public.is_member()`; aqui é só para o app não deixar a pessoa navegar.
+  blocked_at: string | null;
   state: string | null;
   city: string | null;
   neighborhood: string | null;

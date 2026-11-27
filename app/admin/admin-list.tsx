@@ -1,14 +1,14 @@
 "use client";
 
-import { Check, Copy, Crown, Link2, MessageCircle, X } from "lucide-react";
+import { Ban, Check, Copy, Crown, Link2, MessageCircle, RotateCcw } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import { inputClass } from "@/components/field";
 import { APP_NAME } from "@/lib/config";
 import { displayPhone } from "@/lib/phone";
 import type { WaitlistEntry } from "@/lib/types";
-import { approveEntry, rejectEntry, setPro, type AdminResult } from "./actions";
+import { resendInvite, setBlocked, setPro, type AdminResult } from "./actions";
 
-type AdminEntry = WaitlistEntry & { isPro: boolean };
+type AdminEntry = WaitlistEntry & { isPro: boolean; isBlocked: boolean; isOnboarded: boolean };
 
 type Invite = { name: string; phone: string; url: string };
 
@@ -33,7 +33,7 @@ function InviteDialog({ invite, onClose }: { invite: Invite; onClose: () => void
   }, []);
 
   const firstName = invite.name.split(" ")[0];
-  const message = `Oi, ${firstName}! Sua entrada no ${APP_NAME} foi aprovada. Crie a sua senha por este link: ${invite.url}`;
+  const message = `Oi, ${firstName}! Crie a sua senha do ${APP_NAME} por este link: ${invite.url}`;
 
   async function copyLink() {
     try {
@@ -101,7 +101,7 @@ function InviteDialog({ invite, onClose }: { invite: Invite; onClose: () => void
   );
 }
 
-// O convite fica aqui, e não na linha: aprovar tira a linha do filtro de pendentes.
+// O convite fica aqui, e não na linha: reemitir pode tirar a linha do filtro atual.
 // Pelo mesmo motivo a lista cuida do próprio estado vazio: desmontar levaria o convite junto.
 export function AdminList({
   entries,
@@ -168,6 +168,16 @@ export function AdminList({
                   <p className="flex items-center gap-2 font-semibold">
                     <span className="truncate">{entry.name}</span>
                     {entry.isPro && <Crown className="size-4 shrink-0 text-coral" aria-label="Pro" />}
+                    {entry.isBlocked && (
+                      <span className="shrink-0 rounded-full bg-coral/15 px-2 py-0.5 text-xs font-semibold text-coral">
+                        bloqueado
+                      </span>
+                    )}
+                    {!entry.isBlocked && entry.isOnboarded && (
+                      <span className="shrink-0 rounded-full bg-raised px-2 py-0.5 text-xs font-semibold text-muted">
+                        perfil completo
+                      </span>
+                    )}
                   </p>
                   <p className="mt-1 truncate text-sm text-muted">{entry.email}</p>
                   <p className="text-sm text-muted">{displayPhone(entry.phone)}</p>
@@ -178,51 +188,19 @@ export function AdminList({
               </div>
 
               <div className="mt-4 flex flex-wrap gap-2">
-                {entry.status === "pending" && (
+                {/* Sem conta ainda: o link é a única coisa que falta para a pessoa entrar. */}
+                {entry.status !== "activated" && !entry.isBlocked && (
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => run(entry, () => approveEntry(entry.id))}
-                    className={`${actionClass} bg-coral text-ink`}
-                  >
-                    <Check className="size-4" aria-hidden />
-                    Aprovar
-                  </button>
-                )}
-                {entry.status === "rejected" && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => run(entry, () => approveEntry(entry.id))}
-                    className={`${actionClass} bg-raised text-cream`}
-                  >
-                    <Check className="size-4" aria-hidden />
-                    Aprovar mesmo assim
-                  </button>
-                )}
-                {entry.status === "approved" && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => run(entry, () => approveEntry(entry.id))}
+                    onClick={() => run(entry, () => resendInvite(entry.id))}
                     className={`${actionClass} bg-raised text-cream`}
                   >
                     <Link2 className="size-4" aria-hidden />
                     Gerar novo link
                   </button>
                 )}
-                {(entry.status === "pending" || entry.status === "approved") && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => run(entry, () => rejectEntry(entry.id))}
-                    className={`${actionClass} text-muted`}
-                  >
-                    <X className="size-4" aria-hidden />
-                    Recusar
-                  </button>
-                )}
-                {entry.status === "activated" && userId && (
+                {userId && (
                   <button
                     type="button"
                     disabled={busy}
@@ -233,6 +211,19 @@ export function AdminList({
                     {entry.isPro ? "Tirar Pro" : "Liberar Pro"}
                   </button>
                 )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => run(entry, () => setBlocked(entry.id, !entry.isBlocked))}
+                  className={`${actionClass} ${entry.isBlocked ? "bg-raised text-cream" : "text-muted"}`}
+                >
+                  {entry.isBlocked ? (
+                    <RotateCcw className="size-4" aria-hidden />
+                  ) : (
+                    <Ban className="size-4" aria-hidden />
+                  )}
+                  {entry.isBlocked ? "Desbloquear" : "Bloquear"}
+                </button>
               </div>
             </li>
           );

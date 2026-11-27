@@ -686,9 +686,41 @@ async function run() {
   await denied("usuário não grava assinatura", ids.ana, "update public.subscriptions set status = 'active'");
 
   await testPrepaidPro();
+  await testBlocking();
 
   console.log(failures === 0 ? "\nTudo certo." : `\n${failures} falha(s).`);
   process.exit(failures === 0 ? 0 : 1);
+}
+
+// Bloqueio. Sem a fila de aprovação, é a única forma de tirar alguém da plataforma —
+// e só vale se cortar o acesso aos DADOS, não só a navegação do app.
+async function testBlocking() {
+  const member = async (uid: string) => {
+    await db.query("select set_config('request.jwt.claims', $1, false)", [
+      JSON.stringify({ sub: uid, role: "authenticated" }),
+    ]);
+    return (await db.query<{ ok: boolean }>("select public.is_member() as ok")).rows[0].ok;
+  };
+
+  await db.query("update public.profiles set blocked_at = null");
+  check("perfil normal é membro", await member(ids.ana));
+
+  await db.query("update public.profiles set blocked_at = now() where id = $1", [ids.ana]);
+  check("bloqueado deixa de ser membro", (await member(ids.ana)) === false);
+  check("bloquear um não afeta os outros", await member(ids.bruno));
+
+  // O perfil continua existindo: bloquear não é apagar.
+  const still = await db.query<{ n: number }>(
+    "select count(*)::int as n from public.profiles where id = $1",
+    [ids.ana],
+  );
+  check("bloquear não apaga o perfil", still.rows[0].n === 1);
+
+  await db.query("update public.profiles set blocked_at = null where id = $1", [ids.ana]);
+  check("desbloquear devolve o acesso", await member(ids.ana));
+
+  await db.query("reset role");
+  await db.query("select set_config('request.jwt.claims', null, false)");
 }
 
 // Pro pré-pago. Se estas regras falharem, quem pagou uma vez fica Pro para sempre de
