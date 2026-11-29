@@ -9,12 +9,7 @@ import { siteOrigin } from "@/lib/site";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import type { LeadFormState } from "@/lib/types";
-import { parseWhatsappGroupUrl } from "@/lib/whatsapp";
-
-// O grupo da página-ponte. Fica aqui, no servidor, e não no componente: assim o link só
-// sai depois do formulário ser aceito. Não é segredo forte — quem tem o link entra —,
-// mas também não precisa estar no HTML de quem só passou os olhos na página.
-const WHATSAPP_GROUP = "https://chat.whatsapp.com/E4SPFri88T7CBcZtsFuSxB?s=sh&p=a&iam=2";
+import { groupUrlForAge } from "@/lib/whatsapp";
 
 const schema = z.object({
   name: z.string().trim().min(2, "Conte pra gente o seu nome.").max(80, "Nome muito longo."),
@@ -42,10 +37,10 @@ function readAttribution(formData: FormData): Record<string, string> {
 /**
  * Passo que faltava entre o anúncio e o grupo: nome e idade.
  *
- * O destino é sempre o mesmo grupo; a idade é o que nos deixa, depois, saber para qual
- * público cada criativo está trazendo gente. Em caso de falha no banco a pessoa vai para
- * o grupo mesmo assim — ela cumpriu a parte dela, e a campanha já pagou pelo clique.
- * O que se perde nesse caso é só o nosso registro.
+ * A idade decide o destino: são dois grupos, um por faixa, e é por isso que o campo está
+ * aqui e não só no relatório. Em caso de falha no banco a pessoa vai para o grupo mesmo
+ * assim — ela cumpriu a parte dela, e a campanha já pagou pelo clique. O que se perde
+ * nesse caso é só o nosso registro.
  */
 export async function registerLpLead(
   _: LeadFormState,
@@ -59,7 +54,10 @@ export async function registerLpLead(
     return { status: "error", message: parsed.error.issues[0]?.message };
   }
 
-  const group = parseWhatsappGroupUrl(WHATSAPP_GROUP);
+  // O link sai do servidor, e não do componente: assim ele só é entregue depois de o
+  // formulário ser aceito. Não é segredo forte — quem tem o link entra —, mas também não
+  // precisa estar no HTML de quem só passou os olhos na página.
+  const group = groupUrlForAge(parsed.data.age);
   const leadId = newLeadId();
 
   if (!isSupabaseConfigured()) {

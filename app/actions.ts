@@ -15,7 +15,7 @@ import { siteOrigin } from "@/lib/site";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import type { FormState } from "@/lib/types";
-import { parseWhatsappGroupUrl } from "@/lib/whatsapp";
+import { groupUrlForAge } from "@/lib/whatsapp";
 
 const schema = z.object({
   name: z.string().trim().min(2, "Conte pra gente o seu nome.").max(80, "Nome muito longo."),
@@ -69,14 +69,39 @@ const SUCCESS: FormState = { status: "ok", message: SUCCESS_MESSAGE };
 // convite iria no bundle, e link de grupo do WhatsApp é um segredo fraco: quem tem o link
 // entra. Assim ele só sai depois do cadastro passar pela validação e pelo honeypot.
 //
-// Sem a variável configurada, `redirectTo` vem vazio e a pessoa só vê a confirmação: a
-// landing continua funcionando igual, sem o grupo.
-function successWithGroup(): FormState {
-  return {
-    status: "ok",
-    message: SUCCESS_MESSAGE,
-    redirectTo: parseWhatsappGroupUrl(process.env.WHATSAPP_GROUP_URL),
-  };
+// Sem grupo, `redirectTo` vem vazio e a pessoa só vê a confirmação: a landing continua
+// funcionando igual, e o convite para criar a conta vai por e-mail de todo jeito.
+function successWithGroup(redirectTo: string | undefined): FormState {
+  return { status: "ok", message: SUCCESS_MESSAGE, redirectTo };
+}
+
+/**
+ * O grupo certo para quem está se cadastrando — quando dá para saber qual é.
+ *
+ * São dois, um por faixa de idade, e a idade não é pedida neste formulário: ela foi
+ * escolhida na /lp e está na linha do lead que o navegador carregou até aqui. Quem chegou
+ * direto nesta página nunca teve lead, e aí não sai link nenhum — pôr alguém no grupo da
+ * faixa errada é pior do que não dar o convite, e ninguém desfaz isso depois que a pessoa
+ * já entrou.
+ */
+async function groupForLead(admin: ReturnType<typeof createAdminClient>, leadId: string | null) {
+  if (!leadId) return undefined;
+
+  const { data, error } = await admin
+    .from("lp_leads")
+    .select("age")
+    .eq("lead_id", leadId)
+    .maybeSingle();
+
+  // Falha de leitura não derruba o cadastro: o que se perde é o link do grupo.
+  if (error) {
+    console.error("joinWaitlist lp_leads", error);
+    return undefined;
+  }
+
+  // `data` vazio é normal: o id vem do `localStorage`, que pode guardar um lead de uma
+  // limpeza de tabela atrás ou de outro ambiente.
+  return groupUrlForAge(data?.age);
 }
 
 export async function joinWaitlist(_: FormState, formData: FormData): Promise<FormState> {
@@ -102,6 +127,7 @@ export async function joinWaitlist(_: FormState, formData: FormData): Promise<Fo
 
   const referrer = formData.get(REFERRER_FIELD);
   const admin = createAdminClient();
+  const leadId = readLeadId(formData);
 
   const { data: inserted, error } = await admin
     .from("waitlist")
@@ -111,7 +137,7 @@ export async function joinWaitlist(_: FormState, formData: FormData): Promise<Fo
       phone,
       attribution: readAttribution(formData),
       landing_referrer: typeof referrer === "string" ? referrer.slice(0, 200) : null,
-      lead_id: readLeadId(formData),
+      lead_id: leadId,
     })
     // `status` junto para o insert e a busca devolverem a mesma forma.
     .select("id, status")
@@ -124,12 +150,13 @@ export async function joinWaitlist(_: FormState, formData: FormData): Promise<Fo
   }
 
   const entry = inserted ?? (await findExisting(admin, parsed.data.email));
+  const group = await groupForLead(admin, leadId);
 
   // Sem a linha não há para quem emitir convite, mas o cadastro em si não falhou: responde
   // como sucesso para não revelar nada e deixa o rastro no log.
   if (!entry) {
     console.error("joinWaitlist: linha não encontrada para", parsed.data.email);
-    return successWithGroup();
+    return successWithGroup(group);
   }
 
   // Aqui mora a mudança: o convite sai na hora, sem passar por aprovação humana.
@@ -147,7 +174,7 @@ export async function joinWaitlist(_: FormState, formData: FormData): Promise<Fo
 
   // A resposta na tela é a mesma nos três casos — cadastro novo, repetido e já ativado.
   // O formulário não pode virar uma forma de descobrir quais e-mails existem.
-  return successWithGroup();
+  return successWithGroup(group);
 }
 
 /**

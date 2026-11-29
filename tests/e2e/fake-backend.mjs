@@ -57,8 +57,11 @@ const APP_ENV = {
   NEXT_PUBLIC_VAPID_PUBLIC_KEY: vapid.publicKey,
   VAPID_PRIVATE_KEY: vapid.privateKey,
   VAPID_SUBJECT: "mailto:teste@exemplo.com",
-  // A regressão intercepta este endereço: o navegador do teste nunca sai da máquina.
-  WHATSAPP_GROUP_URL: "https://chat.whatsapp.com/E2E-GRUPO-FALSO",
+  // A regressão intercepta estes endereços: o navegador do teste nunca sai da máquina.
+  // Dois valores diferentes de propósito — é o que deixa o teste ver qual faixa ganhou qual
+  // grupo. Um link só passaria mesmo se a escolha por idade estivesse trocada.
+  WHATSAPP_GROUP_URL_YOUNG: "https://chat.whatsapp.com/E2E-GRUPO-JOVEM",
+  WHATSAPP_GROUP_URL_OLDER: "https://chat.whatsapp.com/E2E-GRUPO-30MAIS",
 };
 
 // ---- banco

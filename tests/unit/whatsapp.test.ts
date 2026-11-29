@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { parseWhatsappGroupUrl } from "@/lib/whatsapp";
+import { groupUrlForAge, parseWhatsappGroupUrl, YOUNG_MAX_AGE } from "@/lib/whatsapp";
 
 // A função reclama no console quando recusa um link — é assim que um .env errado aparece
 // em produção. Aqui vira só ruído. Tem que ser em hook: o corpo do módulo roda antes dos
@@ -57,4 +57,48 @@ test("recusa esquema que não é https", () => {
 test("recusa texto que não é URL", () => {
   assert.equal(parseWhatsappGroupUrl("chat.whatsapp.com/ABC123xyz"), undefined);
   assert.equal(parseWhatsappGroupUrl("cole o link aqui"), undefined);
+});
+
+// ---- a faixa de idade decide o grupo
+
+const YOUNG = "https://chat.whatsapp.com/GRUPO-JOVEM";
+const OLDER = "https://chat.whatsapp.com/GRUPO-30MAIS";
+
+before(() => {
+  process.env.WHATSAPP_GROUP_URL_YOUNG = YOUNG;
+  process.env.WHATSAPP_GROUP_URL_OLDER = OLDER;
+});
+after(() => {
+  delete process.env.WHATSAPP_GROUP_URL_YOUNG;
+  delete process.env.WHATSAPP_GROUP_URL_OLDER;
+});
+
+test("de 18 a 29 anos vai para o grupo dos mais novos", () => {
+  assert.equal(groupUrlForAge(18), YOUNG);
+  assert.equal(groupUrlForAge(27), YOUNG);
+  assert.equal(groupUrlForAge(YOUNG_MAX_AGE), YOUNG);
+});
+
+test("de 30 em diante vai para o outro grupo", () => {
+  // O par que mais importa: um ano de diferença em volta da fronteira.
+  assert.equal(groupUrlForAge(YOUNG_MAX_AGE + 1), OLDER);
+  assert.equal(groupUrlForAge(45), OLDER);
+  assert.equal(groupUrlForAge(60), OLDER);
+});
+
+test("sem idade não manda ninguém para grupo nenhum", () => {
+  // O cadastro da landing principal não pergunta idade: quando o lead da /lp não aparece,
+  // é melhor não dar link do que arriscar a faixa errada.
+  assert.equal(groupUrlForAge(null), undefined);
+  assert.equal(groupUrlForAge(undefined), undefined);
+  assert.equal(groupUrlForAge(Number.NaN), undefined);
+});
+
+test("grupo não configurado não derruba a escolha, só não redireciona", () => {
+  const real = process.env.WHATSAPP_GROUP_URL_OLDER;
+  delete process.env.WHATSAPP_GROUP_URL_OLDER;
+  assert.equal(groupUrlForAge(40), undefined);
+  // A outra faixa continua funcionando: um .env pela metade não leva os dois públicos.
+  assert.equal(groupUrlForAge(20), YOUNG);
+  process.env.WHATSAPP_GROUP_URL_OLDER = real;
 });

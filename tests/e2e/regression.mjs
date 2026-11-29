@@ -99,9 +99,39 @@ check(
   lead,
 );
 
+// 27 anos: grupo dos mais novos. O link na tela, e não só a URL final, porque é ele que
+// salva a pessoa quando o navegador bloqueia a navegação automática.
+check(
+  "lead de 18 a 29 anos recebe o grupo dos mais novos",
+  (await bridge.getByRole("link", { name: "Entrar no grupo agora" }).getAttribute("href")) ===
+    "https://chat.whatsapp.com/E2E-GRUPO-JOVEM",
+);
 await bridge.waitForURL(/chat\.whatsapp\.com/, { timeout: 15000 });
-check("depois do formulário a pessoa vai para o grupo", bridge.url().includes("chat.whatsapp.com"));
+check("depois do formulário a pessoa vai para o grupo", bridge.url().includes("E2E-GRUPO-JOVEM"), bridge.url());
 await bridge.close();
+
+// A outra faixa, em contexto próprio: no mesmo, este lead sobrescreveria no `localStorage`
+// o id que o cadastro mais abaixo precisa encontrar.
+const olderContext = await browser.newContext(mobile);
+const older = await olderContext.newPage();
+watch(older, "bridge-30mais");
+await older.route("https://chat.whatsapp.com/**", (route) =>
+  route.fulfill({ status: 200, contentType: "text/html", body: "<h1>grupo</h1>" }),
+);
+await older.goto(`${APP}/lp`);
+await older.waitForLoadState("networkidle");
+await older.locator("main button").first().click();
+await older.getByRole("dialog").waitFor();
+await older.getByLabel("SEU NOME").fill("Maria Helena");
+await older.selectOption('select[name="age"]', "35");
+await older.locator('form button[type="submit"]').click();
+await older.getByText("Tudo certo!").waitFor();
+check(
+  "lead de 30+ recebe o outro grupo",
+  (await older.getByRole("link", { name: "Entrar no grupo agora" }).getAttribute("href")) ===
+    "https://chat.whatsapp.com/E2E-GRUPO-30MAIS",
+);
+await olderContext.close();
 
 const lp = await visitor.newPage();
 watch(lp, "lp");
@@ -137,10 +167,12 @@ await lp.getByLabel("WhatsApp").fill("11912345678");
 await lp.locator('form button[type="submit"]').click();
 await lp.getByText("Recebemos o seu cadastro").waitFor();
 await shot(lp, "02-lp-sucesso");
+// O cadastro não pergunta idade: o grupo sai da idade do lead da /lp que o navegador
+// trouxe guardado — 27 anos, lá em cima — e não de uma variável única.
 check(
-  "sucesso oferece o link do grupo",
+  "o cadastro reaproveita a faixa de idade do lead da ponte",
   (await lp.getByRole("link", { name: "Entrar no grupo agora" }).getAttribute("href")) ===
-    "https://chat.whatsapp.com/E2E-GRUPO-FALSO",
+    "https://chat.whatsapp.com/E2E-GRUPO-JOVEM",
 );
 await lp.waitForURL(/chat\.whatsapp\.com/, { timeout: 15000 });
 check("sucesso redireciona para o grupo", lp.url().includes("chat.whatsapp.com"));
