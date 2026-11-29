@@ -65,6 +65,44 @@ const videoPath = path.join(here, "fixtures/video.webm");
 
 // ---- LP e lista de espera
 const visitor = await browser.newContext(mobile);
+
+// A página-ponte do tráfego pago: nome e idade antes do grupo do WhatsApp. Roda no mesmo
+// contexto do cadastro mais abaixo de propósito — é o `localStorage` compartilhado que
+// carrega o lead_id daqui até lá, e é justamente essa ponte que precisa de teste.
+const bridge = await visitor.newPage();
+watch(bridge, "bridge");
+// O teste não abre o WhatsApp de verdade, só confirma que o navegador foi mandado para lá.
+await bridge.route("https://chat.whatsapp.com/**", (route) =>
+  route.fulfill({ status: 200, contentType: "text/html", body: "<h1>grupo</h1>" }),
+);
+await bridge.goto(`${APP}/lp?utm_source=meta&utm_campaign=ponte`);
+await bridge.waitForLoadState("networkidle");
+await bridge.locator("main button").first().click();
+await bridge.getByRole("dialog").waitFor();
+await shot(bridge, "00-lp-ponte");
+check("a ponte pede os dados antes de soltar o grupo", await bridge.getByRole("dialog").isVisible());
+
+const ages = await bridge.locator('select[name="age"] option').allInnerTexts();
+check("o select vai de 18 a 60 anos", ages.length === 44 && ages[1] === "18 anos" && ages.at(-1) === "60 anos", ages);
+
+await bridge.getByLabel("SEU NOME").fill("João Pedro");
+await bridge.selectOption('select[name="age"]', "27");
+await bridge.locator('form button[type="submit"]').click();
+await bridge.getByText("Tudo certo!").waitFor();
+await shot(bridge, "00-lp-ponte-sucesso");
+
+const lead = await sql("select lead_id, name, age, attribution->>'utm_source' as utm from lp_leads order by created_at desc limit 1");
+check("a ponte grava nome, idade e origem", lead[0]?.name === "João Pedro" && lead[0]?.age === 27 && lead[0]?.utm === "meta", lead);
+check(
+  "o lead_id é o carimbo UTC seguido de um uuid",
+  /^[0-9]{8}-[0-9]{4}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(lead[0]?.lead_id ?? ""),
+  lead,
+);
+
+await bridge.waitForURL(/chat\.whatsapp\.com/, { timeout: 15000 });
+check("depois do formulário a pessoa vai para o grupo", bridge.url().includes("chat.whatsapp.com"));
+await bridge.close();
+
 const lp = await visitor.newPage();
 watch(lp, "lp");
 await lp.goto(APP);
@@ -110,6 +148,11 @@ check("sucesso redireciona para o grupo", lp.url().includes("chat.whatsapp.com")
 const signedUp = await sql(`select status, invite_token_hash, approved_at from waitlist where email='${EMAIL}'`);
 check("cadastro já sai aprovado, sem passar por admin", signedUp[0]?.status === "approved", signedUp);
 check("convite é emitido no próprio cadastro", Boolean(signedUp[0]?.invite_token_hash && signedUp[0]?.approved_at), signedUp);
+// O fio que liga o anúncio à conta: o id nasceu na /lp, ficou no navegador e reapareceu
+// no cadastro. Sem ele, o lead que a campanha pagou e a pessoa que entrou no app seriam
+// duas linhas sem nada em comum.
+const linkedLead = await sql(`select lead_id from waitlist where email='${EMAIL}'`);
+check("o cadastro guarda o lead que veio da ponte", linkedLead[0]?.lead_id === lead[0]?.lead_id, linkedLead);
 
 // ---- admin
 const adminContext = await browser.newContext(mobile);

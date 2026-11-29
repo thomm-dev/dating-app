@@ -247,3 +247,7 @@ export type FormState = {
   // grupo do WhatsApp. Vem do servidor porque o link não pode estar no bundle do cliente.
   redirectTo?: string;
 };
+
+// O formulário da /lp devolve, além do resto, o id do lead que acabou de nascer: o
+// navegador guarda esse valor para reapresentá-lo no cadastro, dias depois.
+export type LeadFormState = FormState & { leadId?: string };

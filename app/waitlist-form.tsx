@@ -5,6 +5,7 @@ import { CheckCircle2 } from "lucide-react";
 import { Field, FormMessage, inputClassLight } from "@/components/field";
 import { SubmitButton } from "@/components/submit-button";
 import { readAttribution, readReferrer } from "@/lib/attribution";
+import { readLeadId } from "@/lib/lead";
 import { maskPhone } from "@/lib/phone";
 import { trackLead } from "@/lib/track";
 import type { FormState } from "@/lib/types";
@@ -37,6 +38,9 @@ export function WaitlistForm() {
     formData.set("eventId", eventId.current);
     formData.set("attribution", JSON.stringify(readAttribution()));
     formData.set("referrer", readReferrer());
+    // Quem passou pela /lp carrega um id desde lá. Vazio é o caso comum — quem chegou
+    // direto na home nunca teve um —, e é o servidor que decide o que fazer com ele.
+    formData.set("leadId", readLeadId());
     return formAction(formData);
   }
 

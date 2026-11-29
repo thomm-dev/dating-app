@@ -20,9 +20,19 @@ const TIMEOUT_MS = 3000;
 export type LeadEvent = {
   /** O MESMO id que o pixel do navegador manda. É o que faz a Meta contar um lead, não dois. */
   eventId: string;
-  email: string;
+  /**
+   * Nosso identificador da pessoa — hoje o `lead_id` da /lp. Opcional porque o cadastro da
+   * lista de espera só tem um quando a pessoa passou antes pela página-ponte.
+   *
+   * É o que costura os dois eventos na Meta: o lead da landing e o cadastro de dias depois
+   * chegam com o mesmo `external_id`, então ela sabe que é a mesma pessoa mesmo sem
+   * cookie, sem e-mail em comum e em outro aparelho.
+   */
+  externalId?: string;
+  /** O formulário da /lp não pede e-mail: lá o lead vai só com nome e `external_id`. */
+  email?: string;
   /** Só dígitos, com DDI — o formato que `normalizePhone` devolve. */
-  phone: string;
+  phone?: string;
   name: string;
   sourceUrl: string;
   clientIp?: string;
@@ -51,11 +61,13 @@ export function buildLeadPayload(event: LeadEvent) {
   // A Meta quer o primeiro nome sozinho, não o nome completo.
   const firstName = event.name.trim().split(/\s+/)[0] ?? "";
 
-  const userData: Record<string, unknown> = {
-    em: [hash(event.email)],
-    ph: [hash(event.phone.replace(/\D/g, ""))],
-  };
+  const userData: Record<string, unknown> = {};
+  if (event.email) userData.em = [hash(event.email)];
+  if (event.phone) userData.ph = [hash(event.phone.replace(/\D/g, ""))];
   if (firstName) userData.fn = [hash(firstName)];
+  // Com hash como o resto: a Meta não precisa do valor em claro para comparar dois
+  // eventos entre si, e um id nosso em claro no corpo dela é dado a mais entregue à toa.
+  if (event.externalId) userData.external_id = [hash(event.externalId)];
 
   // Estes três não levam hash: são identificadores do navegador, não dados pessoais
   // declarados. São o que mais aumenta a taxa de correspondência.

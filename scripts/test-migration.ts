@@ -569,6 +569,43 @@ async function testAds() {
   check("excluir o anúncio leva as métricas", (await countEvents("click")) === 0);
 }
 
+async function testLpLeads() {
+  const leadId = "29112026-0307-00000000-0000-4000-8000-000000000001";
+  await db.query(
+    "insert into public.lp_leads (lead_id, name, age, attribution) values ($1, 'Fulana', 24, $2::text::jsonb)",
+    [leadId, '{"utm_source":"meta"}'],
+  );
+
+  const saved = await db.query<{ age: number; utm: string }>(
+    "select age, attribution ->> 'utm_source' as utm from public.lp_leads where lead_id = $1",
+    [leadId],
+  );
+  check("lead da landing guarda idade e origem", saved.rows[0]?.age === 24 && saved.rows[0]?.utm === "meta", saved.rows);
+
+  // O select da tela só oferece de 18 a 60, mas o POST do server action é alcançável
+  // sem passar por ela: o limite precisa existir também aqui.
+  for (const [label, age] of [["menor de 18 barrado", 17], ["maior de 60 barrado", 61]] as const) {
+    const message = await errorOf(null, "insert into public.lp_leads (lead_id, name, age) values ($1, 'x y', $2)", [
+      `29112026-0307-00000000-0000-4000-8000-00000000000${age === 17 ? "2" : "3"}`,
+      age,
+    ]);
+    check(label, message !== null, message);
+  }
+
+  const badFormat = await errorOf(null, "insert into public.lp_leads (lead_id, name, age) values ($1, 'x y', 30)", [
+    "29-11-2026-lead",
+  ]);
+  check("lead_id fora do formato barrado", badFormat !== null, badFormat);
+
+  // A ponte com o cadastro: é por ela que o lead do anúncio reaparece quando a pessoa
+  // volta para criar a conta.
+  await db.query("update public.waitlist set lead_id = $1 where email = 'fulana@example.com'", [leadId]);
+  const linked = await db.query<{ n: number }>(
+    "select count(*)::int as n from public.waitlist w join public.lp_leads l on l.lead_id = w.lead_id",
+  );
+  check("cadastro cruza com o lead da landing", linked.rows[0].n === 1, linked.rows);
+}
+
 async function run() {
   await setup();
 
@@ -579,6 +616,9 @@ async function run() {
 
   // Isolamento
   await denied("anon não lê waitlist", null, "select * from public.waitlist");
+  await denied("anon não lê os leads da landing", null, "select * from public.lp_leads");
+  await denied("membro não lê os leads da landing", ids.ana, "select * from public.lp_leads");
+  await testLpLeads();
   await denied("anon não grava waitlist", null, "insert into public.waitlist (name, email, phone) values ('x y', 'x@y.z', '5511999999999')");
   await denied("membro não lê waitlist", ids.ana, "select * from public.waitlist");
   await denied("membro não lê swipes", ids.ana, "select * from public.swipes");

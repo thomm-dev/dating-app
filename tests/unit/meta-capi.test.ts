@@ -59,6 +59,29 @@ test("identificadores de navegador vão sem hash, e só quando existem", () => {
   assert.equal(comCookies.client_user_agent, "Mozilla/5.0");
 });
 
+test("external_id vai com hash, e só quando existe", () => {
+  // É o que costura o lead da /lp ao cadastro de dias depois: os dois eventos chegam na
+  // Meta com o mesmo external_id, sem depender de cookie nem de aparelho.
+  const leadId = "29112026-0307-0f1e2d3c-4b5a-4968-8778-6a5b4c3d2e1f";
+  const { data } = buildLeadPayload({ ...base, externalId: leadId });
+  assert.deepEqual(data[0].user_data.external_id, [sha(leadId)]);
+  assert.equal("external_id" in buildLeadPayload(base).data[0].user_data, false);
+});
+
+test("sem e-mail e sem telefone, o lead ainda sai — é o caso da /lp", () => {
+  // O formulário da página-ponte pede só nome e idade. Antes a função exigia os dois
+  // campos e teria quebrado em tempo de execução ao montar o hash de `undefined`.
+  const { data } = buildLeadPayload({
+    eventId: "evento-2",
+    name: "Maria",
+    externalId: "29112026-0307-0f1e2d3c-4b5a-4968-8778-6a5b4c3d2e1f",
+    sourceUrl: "https://agape.app/lp",
+  });
+  assert.equal("em" in data[0].user_data, false);
+  assert.equal("ph" in data[0].user_data, false);
+  assert.deepEqual(data[0].user_data.fn, [sha("maria")]);
+});
+
 test("evento é marcado como vindo do site", () => {
   const { data } = buildLeadPayload(base);
   assert.equal(data[0].event_name, "Lead");

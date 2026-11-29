@@ -6,7 +6,8 @@ import { WhatsappCta } from "./cta";
 
 // Página-ponte para tráfego pago: um alvo só, que é entrar no grupo do WhatsApp.
 // Veio do HTML em `agape_landing_page.html`; as cores e os tamanhos são os de lá.
-const WHATSAPP_GROUP = "https://chat.whatsapp.com/E4SPFri88T7CBcZtsFuSxB?s=sh&p=a&iam=2";
+// O link do grupo não está mais aqui: ele vive no server action e só é entregue depois
+// do formulário de nome e idade.
 
 export const metadata: Metadata = {
   title: "Ágape — Relacionamento Cristão",
@@ -67,12 +68,12 @@ export default function BridgePage() {
             </p>
           </section>
 
-          <WhatsappCta href={WHATSAPP_GROUP}>
+          <WhatsappCta>
             <span aria-hidden>♡</span> QUERO ACESSAR O ÁGAPE
           </WhatsappCta>
 
           <p className="mt-3 text-xs leading-[1.5] text-[#aaa]">
-            Entre no grupo do WhatsApp para receber acesso ao aplicativo.
+            Preencha seus dados e entre no grupo do WhatsApp para receber acesso ao aplicativo.
           </p>
 
           <p className="mt-[25px] text-[11px] tracking-[0.04em] text-[#777]">

@@ -4,6 +4,7 @@ import { cookies, headers } from "next/headers";
 import { after } from "next/server";
 import { z } from "zod";
 import { issueInvite, sendAlreadyRegisteredEmail } from "@/lib/invite";
+import { isLeadId } from "@/lib/lead";
 import {
   fbcFromClickId,
   isMetaCapiConfigured,
@@ -32,6 +33,19 @@ const attributionSchema = z
 
 const ATTRIBUTION_FIELD = "attribution";
 const REFERRER_FIELD = "referrer";
+const LEAD_FIELD = "leadId";
+
+/**
+ * O lead da /lp que o navegador guardou, se é que guardou.
+ *
+ * Validado pelo formato antes de entrar: o valor vem do `localStorage`, que qualquer um
+ * edita. Um id inventado aqui não quebra nada — a coluna não tem chave estrangeira —, mas
+ * sujaria o relatório com linhas que não cruzam com lead nenhum.
+ */
+function readLeadId(formData: FormData) {
+  const raw = formData.get(LEAD_FIELD);
+  return isLeadId(raw) ? raw : null;
+}
 
 function readAttribution(formData: FormData) {
   const raw = formData.get(ATTRIBUTION_FIELD);
@@ -97,6 +111,7 @@ export async function joinWaitlist(_: FormState, formData: FormData): Promise<Fo
       phone,
       attribution: readAttribution(formData),
       landing_referrer: typeof referrer === "string" ? referrer.slice(0, 200) : null,
+      lead_id: readLeadId(formData),
     })
     // `status` junto para o insert e a busca devolverem a mesma forma.
     .select("id, status")
@@ -166,6 +181,9 @@ async function reportLead(
 
   await sendLeadEvent({
     eventId,
+    // O mesmo id que foi para a Meta quando a pessoa entrou no grupo pela /lp. É o que
+    // faz lá do outro lado o cadastro de hoje encostar no lead de semanas atrás.
+    externalId: readLeadId(formData) ?? undefined,
     email: data.email,
     phone,
     name: data.name,
