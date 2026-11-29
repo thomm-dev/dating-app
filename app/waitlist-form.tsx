@@ -26,7 +26,15 @@ export function WaitlistForm() {
   // A origem só existe no navegador: a landing é estática e sai do cache sem query string.
   // Lida no envio, e não num efeito, porque é aí que ela precisa estar certa — e assim o
   // formulário não re-renderiza só para preencher campo escondido.
+  // O id do evento nasce aqui, no envio, e vai junto para o servidor. Os dois lados — o
+  // pixel do navegador e a Conversions API — mandam o MESMO id, e é assim que a Meta
+  // entende que é um lead só. Guardado em ref porque o React remonta o formulário quando
+  // a action termina, e um id novo quebraria a deduplicação.
+  const eventId = useRef<string>("");
+
   function submit(formData: FormData) {
+    eventId.current = crypto.randomUUID();
+    formData.set("eventId", eventId.current);
     formData.set("attribution", JSON.stringify(readAttribution()));
     formData.set("referrer", readReferrer());
     return formAction(formData);
@@ -37,7 +45,7 @@ export function WaitlistForm() {
   useEffect(() => {
     if (state.status !== "ok" || counted.current) return;
     counted.current = true;
-    trackLead();
+    trackLead(eventId.current);
   }, [state.status]);
 
   const group = state.status === "ok" ? state.redirectTo : undefined;
@@ -135,7 +143,10 @@ export function WaitlistForm() {
           onChange={(event) => setConsent(event.target.checked)}
           className="mt-0.5 size-5 shrink-0 accent-coral"
         />
-        Tenho 18 anos ou mais e aceito que meus dados sejam usados para analisar o meu cadastro.
+        {/* O texto cita as plataformas de anúncio porque a Conversions API manda e-mail e
+            telefone, com hash, para a Meta. "Analisar o meu cadastro" não cobria isso. */}
+        Tenho 18 anos ou mais e aceito que meus dados sejam usados para analisar o meu cadastro
+        e, de forma protegida, para medir nossos anúncios em plataformas como a Meta.
       </label>
 
       <FormMessage tone="light" message={state.status === "error" ? state.message : undefined} />

@@ -9,13 +9,19 @@ declare global {
   }
 }
 
-/** A pessoa entrou na lista de espera. É o evento que a campanha otimiza. */
-export function trackLead() {
+/**
+ * A pessoa entrou na lista de espera. É o evento que a campanha otimiza.
+ *
+ * `eventId` é o mesmo que o servidor manda pela Conversions API. Os dois chegam na Meta,
+ * e é por esse id que ela entende que são o mesmo lead. Sem ele, cada cadastro contaria
+ * duas vezes e a campanha otimizaria em cima de um número inflado.
+ */
+export function trackLead(eventId?: string) {
   if (typeof window === "undefined") return;
   // Pixel e GA4 podem não ter carregado: bloqueador de anúncio, rede ruim, env vazia.
   // Nenhum deles pode derrubar a confirmação de cadastro que a pessoa está vendo.
   try {
-    window.fbq?.("track", "Lead");
+    window.fbq?.("track", "Lead", {}, eventId ? { eventID: eventId } : undefined);
   } catch {}
   try {
     window.gtag?.("event", "generate_lead");

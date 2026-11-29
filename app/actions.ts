@@ -1,7 +1,14 @@
 "use server";
 
+import { cookies, headers } from "next/headers";
+import { after } from "next/server";
 import { z } from "zod";
 import { issueInvite, sendAlreadyRegisteredEmail } from "@/lib/invite";
+import {
+  fbcFromClickId,
+  isMetaCapiConfigured,
+  sendLeadEvent,
+} from "@/lib/meta-capi";
 import { normalizePhone } from "@/lib/phone";
 import { siteOrigin } from "@/lib/site";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -119,9 +126,55 @@ export async function joinWaitlist(_: FormState, formData: FormData): Promise<Fo
     await issueInvite(entry.id);
   }
 
+  // Conversions API: o mesmo lead que o pixel do navegador manda, saindo daqui também.
+  // Fora do caminho da resposta — a Meta fora do ar não pode segurar um cadastro.
+  after(() => reportLead(formData, parsed.data, phone));
+
   // A resposta na tela é a mesma nos três casos — cadastro novo, repetido e já ativado.
   // O formulário não pode virar uma forma de descobrir quais e-mails existem.
   return successWithGroup();
+}
+
+/**
+ * Manda o lead para a Meta pelo servidor.
+ *
+ * O `eventId` vem do navegador de propósito: é o mesmo que o pixel usou, e é só por ele
+ * que a Meta sabe que os dois envios são o mesmo lead. Sem id, não manda nada — dois
+ * leads contados por cadastro é pior do que um lead perdido, porque a campanha passa a
+ * otimizar em cima de número inflado.
+ */
+async function reportLead(
+  formData: FormData,
+  data: { name: string; email: string },
+  phone: string,
+) {
+  if (!isMetaCapiConfigured()) return;
+
+  const eventId = formData.get("eventId");
+  if (typeof eventId !== "string" || !eventId) return;
+
+  const [requestHeaders, cookieStore] = await Promise.all([headers(), cookies()]);
+
+  // O primeiro endereço da cadeia é o da pessoa; os outros são proxies.
+  const forwarded = requestHeaders.get("x-forwarded-for")?.split(",")[0]?.trim();
+
+  // `_fbc` é posto pelo pixel quando a pessoa chega pelo anúncio. Quando o pixel não
+  // rodou — que é justamente o caso que a CAPI existe para cobrir — dá para montar o
+  // valor a partir do fbclid que guardamos da URL.
+  const attribution = readAttribution(formData) as Record<string, string>;
+  const fbc = cookieStore.get("_fbc")?.value ?? fbcFromClickId(attribution.fbclid);
+
+  await sendLeadEvent({
+    eventId,
+    email: data.email,
+    phone,
+    name: data.name,
+    sourceUrl: `${await siteOrigin()}/`,
+    clientIp: forwarded,
+    userAgent: requestHeaders.get("user-agent") ?? undefined,
+    fbp: cookieStore.get("_fbp")?.value,
+    fbc,
+  });
 }
 
 async function findExisting(admin: ReturnType<typeof createAdminClient>, email: string) {
