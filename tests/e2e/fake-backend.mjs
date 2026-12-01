@@ -126,6 +126,9 @@ function lit(value) {
 const SCALAR_FUNCTIONS = [
   "grant_pro_days",
   "record_swipe",
+  "swipe_quota",
+  "check_in",
+  "spin_wheel",
   "is_member",
   "is_pro",
   "post_story",

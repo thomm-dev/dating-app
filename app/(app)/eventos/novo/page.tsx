@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { BackButton } from "@/components/back-button";
-import { requireMember } from "@/lib/dal";
+import { requirePro } from "@/lib/dal";
 import { EventForm } from "../event-form";
 
 export const metadata: Metadata = { title: "Criar evento" };
 
 async function Content() {
-  const { user, profile } = await requireMember();
+  // Criar evento é do Pro: sem isto o formulário abriria para ser recusado pela RLS no fim.
+  const { user, profile } = await requirePro();
 
   return (
     <EventForm

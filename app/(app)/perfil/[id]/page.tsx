@@ -6,6 +6,7 @@ import {
   MessageCircle,
   Ruler,
   Settings,
+  Star,
 } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -23,8 +24,9 @@ import { APP_NAME, churchLabel } from "@/lib/config";
 import { requireMember } from "@/lib/dal";
 import { signPaths } from "@/lib/media";
 import { whatsappUrl } from "@/lib/phone";
+import { rewardLink } from "@/lib/rewards";
 import { createClient } from "@/lib/supabase/server";
-import type { ProfileStats, PublicProfile } from "@/lib/types";
+import type { Profile, ProfileStats, PublicProfile, RewardRow } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Perfil" };
 
@@ -48,6 +50,86 @@ function StatsCard({ stats }: { stats: ProfileStats | null }) {
         <p className="mt-3 font-display text-3xl font-semibold tabular-nums">{stats.likes_received}</p>
         <p className="text-sm text-muted">Curtidas</p>
       </Link>
+    </section>
+  );
+}
+
+// Sequência de login, super likes guardados e o que a roleta já deu. Fica no próprio
+// perfil porque é onde a pessoa volta para procurar: fechar a roleta não pode ser o fim do
+// link do e-book.
+async function RewardsCard({ profile }: { profile: Profile }) {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("my_rewards");
+
+  if (error) console.error("my_rewards", error);
+
+  const rewards = (data as RewardRow[] | null) ?? [];
+  const streak = profile.login_streak ?? 0;
+  const wallet = profile.bonus_super_likes ?? 0;
+
+  // Nada ganho e nenhuma sequência: não vale ocupar a tela.
+  if (rewards.length === 0 && streak === 0 && wallet === 0) return null;
+
+  const labels: Record<RewardRow["prize"], { label: string; action: string }> = {
+    super_like: { label: "Super likes da roleta", action: "" },
+    ebook: { label: "E-book de estudo bíblico", action: "Baixar" },
+    mentoria: { label: "Mentoria de relacionamento", action: "Falar no WhatsApp" },
+  };
+
+  return (
+    <section aria-label="Meus prêmios" className="rounded-3xl bg-surface p-5">
+      <h2 className="font-display text-xl font-semibold">Meus prêmios</h2>
+
+      <div className="mt-3 flex items-center justify-center gap-4 text-center">
+        <p className="flex-1">
+          <span className="block font-display text-2xl font-semibold tabular-nums">{streak}</span>
+          <span className="text-xs text-muted">
+            {streak === 1 ? "dia seguido" : "dias seguidos"}
+          </span>
+        </p>
+        <p className="flex-1">
+          <span className="flex items-center justify-center gap-1 font-display text-2xl font-semibold tabular-nums">
+            <Star className="size-4 fill-coral text-coral" aria-hidden />
+            {wallet}
+          </span>
+          <span className="text-xs text-muted">
+            {wallet === 1 ? "super like guardado" : "super likes guardados"}
+          </span>
+        </p>
+      </div>
+
+      {rewards.length > 0 && (
+        <ul className="mt-4 space-y-2 text-left">
+          {rewards.map((reward) => {
+            const link = rewardLink(reward.prize);
+            const copy = labels[reward.prize];
+
+            return (
+              <li
+                key={reward.prize}
+                className="flex items-center justify-between gap-3 rounded-2xl bg-raised px-4 py-3"
+              >
+                <span className="min-w-0 text-sm">
+                  <span className="block truncate font-semibold">{copy.label}</span>
+                  <span className="text-xs text-muted">
+                    {reward.total > 1 ? `${reward.total}x` : "Ganho na roleta"}
+                  </span>
+                </span>
+                {copy.action && link && (
+                  <a
+                    href={link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="shrink-0 rounded-full bg-coral px-3 py-1.5 text-xs font-semibold text-ink"
+                  >
+                    {copy.action}
+                  </a>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }
@@ -165,6 +247,12 @@ async function Content({ params }: { params: PageProps<"/perfil/[id]">["params"]
         </section>
 
         {isOwn && <StatsCard stats={stats} />}
+
+        {isOwn && (
+          <Suspense fallback={null}>
+            <RewardsCard profile={viewer.profile} />
+          </Suspense>
+        )}
 
         {person.bio && (
           <section className="rounded-3xl bg-surface p-5 text-center">

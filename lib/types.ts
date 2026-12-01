@@ -3,6 +3,45 @@ export type WaitlistStatus = "pending" | "approved" | "rejected" | "activated";
 export type SwipeAction = "like" | "pass";
 export type SubscriptionStatus = "pending" | "active" | "cancelled";
 
+// Super like não é uma ação à parte: é um like com prioridade, então ele viaja ao lado da
+// ação em vez de virar um terceiro valor que todo `if` teria que aprender.
+export type SwipeStatus = "ok" | "swipe_limit" | "super_limit";
+
+// O que sobrou hoje. swipes_left nulo = Pro, sem teto. supers_left já soma a cota do dia
+// com a carteira de super likes ganhos, e supers_bonus é só a carteira.
+export type SwipeQuota = {
+  pro: boolean;
+  swipes_left: number | null;
+  supers_left: number;
+  supers_bonus: number;
+};
+
+export type SpinPrize = "super_like" | "ebook" | "mentoria";
+
+export type CheckInResult = {
+  streak: number;
+  // Dias que faltam para o próximo super like da sequência.
+  to_reward: number;
+  earned_super_like: boolean;
+  can_spin: boolean;
+  bonus_super_likes: number;
+};
+
+export type SpinResult = {
+  status: "ok" | "already";
+  prize?: SpinPrize;
+  can_spin: boolean;
+  bonus_super_likes: number;
+  // Preenchido no servidor a partir do .env, e só para o prêmio que acabou de sair: o link
+  // do e-book na página de todo mundo seria o mesmo que publicá-lo.
+  link?: string;
+};
+
+export type RewardRow = { prize: SpinPrize; won_at: string; total: number };
+
+// O histórico já com o link de cada prêmio resolvido.
+export type Reward = RewardRow & { link?: string };
+
 export type Hobby = { emoji: string; hobbie: string };
 export type HobbyTag = Hobby & { common: boolean };
 
@@ -34,6 +73,10 @@ export type Profile = {
   pref_skin_colors: string[];
   onboarded_at: string | null;
   app_installed_at: string | null;
+  // Login diário: sequência de dias e a carteira de super likes ganhos.
+  login_streak: number;
+  last_login_on: string | null;
+  bonus_super_likes: number;
   created_at: string;
 };
 
@@ -76,6 +119,9 @@ export type PublicProfile = {
   hobbies: Hobby[];
   height_cm: number | null;
   church: string | null;
+  // Só a discover_profiles devolve: a get_public_profile não precisa, e inventar a coluna
+  // lá só para igualar o tipo faria a tela de perfil carregar dado que ninguém usa.
+  super_liked_me?: boolean;
 };
 
 export type StoryProfile = {
@@ -137,6 +183,8 @@ export type LikerProfile = {
   age: number | null;
   photo_paths: string[];
   liked_at: string;
+  // No free, só os super likes chegam aqui: é o que faz o super like valer para quem recebe.
+  is_super: boolean;
 };
 
 export type MatchProfile = {
@@ -180,6 +228,7 @@ export type DeckCard = {
   sameRegion: boolean;
   church: string | null;
   sameChurch: boolean;
+  superLikedMe: boolean;
 };
 
 // O anúncio já com a imagem assinada, pronto para o card.

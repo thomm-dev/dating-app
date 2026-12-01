@@ -8,6 +8,7 @@ import {
   LoaderCircle,
   MapPin,
   RefreshCw,
+  Star,
   Video,
   X,
 } from "lucide-react";
@@ -31,13 +32,14 @@ import {
 } from "react";
 import { HobbyTags } from "@/components/hobby-tags";
 import { LoopVideo } from "@/components/loop-video";
+import { ProSheet, type ProReason } from "@/components/pro-sheet";
 import { SIGNED_URL_TTL_SECONDS } from "@/lib/config";
 import { deckKey } from "@/lib/deck";
-import type { AdCard, DeckCard, DeckItem, DeckLoad, SwipeAction } from "@/lib/types";
+import type { AdCard, DeckCard, DeckItem, DeckLoad, SwipeAction, SwipeQuota } from "@/lib/types";
 import { loadMoreCards, recordAdEvent, recordSwipe } from "./actions";
 import { MatchOverlay, type MatchViewer } from "./match-overlay";
 
-type CardHandle = { swipe: (action: SwipeAction) => void };
+type CardHandle = { swipe: (action: SwipeAction, superLike?: boolean) => void };
 
 const SWIPE_DISTANCE = 110;
 const SWIPE_VELOCITY = 500;
@@ -140,6 +142,15 @@ function PersonContent({ card }: { card: DeckCard }) {
         </span>
       )}
 
+      {/* O super like só vale se quem recebeu souber. É este selo que avisa, inclusive no
+          plano gratuito, onde a lista de curtidas fica fechada. */}
+      {card.superLikedMe && (
+        <span className="absolute top-4 left-4 flex items-center gap-1.5 rounded-full bg-coral px-3 py-1 text-xs font-semibold text-ink">
+          <Star className="size-3.5 fill-current" aria-hidden />
+          Deu super like em você
+        </span>
+      )}
+
       <div className="absolute inset-x-0 bottom-0 flex items-end gap-3 px-5 pt-5 pb-12">
         <div className="min-w-0 flex-1">
           <h2 className="flex items-center gap-2 font-display text-3xl font-semibold text-white">
@@ -189,13 +200,19 @@ function PersonContent({ card }: { card: DeckCard }) {
 function TopCard({
   item,
   ref,
+  locked,
   onDecide,
   onOpenAd,
+  onBlocked,
 }: {
   item: DeckItem;
   ref: Ref<CardHandle>;
-  onDecide: (action: SwipeAction) => void;
+  // Sem saldo o arrasto é desligado: deixar o card sair para depois voltar sozinho parece
+  // bug, e a pessoa não entende que bateu no limite.
+  locked: boolean;
+  onDecide: (action: SwipeAction, superLike: boolean) => void;
   onOpenAd: () => void;
+  onBlocked: () => void;
 }) {
   const x = useMotionValue(0);
   const rotate = useTransform(x, [-240, 240], [-12, 12]);
@@ -207,7 +224,7 @@ function TopCard({
 
   const isAd = item.kind === "ad";
 
-  function leave(action: SwipeAction) {
+  function leave(action: SwipeAction, superLike = false) {
     if (leaving.current) return;
     leaving.current = true;
 
@@ -216,12 +233,12 @@ function TopCard({
     if (isAd && action === "like") onOpenAd();
 
     if (reducedMotion) {
-      onDecide(action);
+      onDecide(action, superLike);
       return;
     }
 
     const target = action === "like" ? EXIT_DISTANCE : -EXIT_DISTANCE;
-    animate(x, target, { duration: 0.28 }).then(() => onDecide(action));
+    animate(x, target, { duration: 0.28 }).then(() => onDecide(action, superLike));
   }
 
   useImperativeHandle(ref, () => ({ swipe: leave }));
@@ -234,7 +251,7 @@ function TopCard({
           : `${item.displayName}${item.age ? `, ${item.age} anos` : ""}`
       }
       style={{ x, rotate }}
-      drag="x"
+      drag={locked ? false : "x"}
       dragSnapToOrigin
       dragElastic={0.7}
       onPointerDown={() => {
@@ -250,6 +267,7 @@ function TopCard({
       // Tocar na imagem do anúncio abre o link. O dragged separa o toque do arrasto.
       onClick={() => {
         if (isAd && !dragged.current) onOpenAd();
+        else if (locked && !dragged.current) onBlocked();
       }}
       initial={{ scale: 0.95, y: -12 }}
       animate={{ scale: 1, y: 0 }}
@@ -307,10 +325,12 @@ function SponsoredBlock({ ad, onOpen }: { ad: AdCard; onOpen: () => void }) {
 export function Deck({
   initialItems,
   initialSpareAd,
+  initialQuota,
   viewer,
 }: {
   initialItems: DeckItem[];
   initialSpareAd: AdCard | null;
+  initialQuota: SwipeQuota;
   viewer: MatchViewer;
 }) {
   const [items, setItems] = useState(initialItems);
@@ -318,6 +338,10 @@ export function Deck({
   const [match, setMatch] = useState<{ card: DeckCard; whatsapp: string | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [refilling, setRefilling] = useState(false);
+  // O saldo chega do servidor e é atualizado por cada swipe: a tela nunca inventa um
+  // número, só repete o último que o banco deu.
+  const [quota, setQuota] = useState(initialQuota);
+  const [proReason, setProReason] = useState<ProReason | null>(null);
   const topCard = useRef<CardHandle>(null);
   const pending = useRef(new Set<Promise<void>>());
   const loadedAt = useRef(0);
@@ -330,14 +354,41 @@ export function Deck({
     [],
   );
 
-  async function saveSwipe(card: DeckCard, action: SwipeAction) {
+  async function saveSwipe(card: DeckCard, action: SwipeAction, superLike: boolean) {
     try {
-      const result = await recordSwipe(card.id, action);
+      const result = await recordSwipe(card.id, action, superLike);
       if (!result.ok) throw new Error("Swipe recusado");
+      setQuota(result.quota);
+
+      // Quem decide o limite é o banco. Se ele recusou, a pessoa volta para o topo da
+      // pilha: sem isto o card sumiria sem o swipe ter acontecido.
+      if (result.status !== "ok") {
+        setItems((rest) => [{ kind: "person", ...card }, ...rest]);
+        setProReason(result.status === "super_limit" ? "superlikes" : "swipes");
+        return;
+      }
+
       if (result.match) setMatch({ card, whatsapp: result.whatsapp });
     } catch {
       setNotice("Não deu para salvar sua última escolha.");
     }
+  }
+
+  // Barra antes de a animação começar. O banco confere de novo, mas deixar o card sair
+  // para voltar meio segundo depois parece defeito.
+  function act(action: SwipeAction, superLike = false) {
+    if (current?.kind === "person") {
+      if (superLike && quota.supers_left <= 0) {
+        setProReason("superlikes");
+        return;
+      }
+      if (!superLike && quota.swipes_left !== null && quota.swipes_left <= 0) {
+        setProReason("swipes");
+        return;
+      }
+    }
+
+    topCard.current?.swipe(action, superLike);
   }
 
   function openAd(ad: AdCard) {
@@ -386,12 +437,12 @@ export function Deck({
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }, []);
 
-  function decide(item: DeckItem, action: SwipeAction) {
+  function decide(item: DeckItem, action: SwipeAction, superLike = false) {
     setNotice(null);
 
     // Anúncio não tem linha em profiles: o record_swipe recusaria o alvo.
     if (item.kind === "person") {
-      const request: Promise<void> = saveSwipe(item, action).finally(() => {
+      const request: Promise<void> = saveSwipe(item, action, superLike).finally(() => {
         pending.current.delete(request);
       });
       pending.current.add(request);
@@ -403,6 +454,9 @@ export function Deck({
   }
 
   const [current, next] = items;
+  // Anúncio não entra no limite: ele não vira linha em `swipes`.
+  const outOfSwipes =
+    current?.kind === "person" && quota.swipes_left !== null && quota.swipes_left <= 0;
 
   return (
     <section aria-label="Pessoas" className="relative flex min-h-0 flex-1 flex-col px-4 pt-3">
@@ -414,7 +468,9 @@ export function Deck({
               key={deckKey(current)}
               ref={topCard}
               item={current}
-              onDecide={(action) => decide(current, action)}
+              locked={outOfSwipes}
+              onBlocked={() => setProReason("swipes")}
+              onDecide={(action, superLike) => decide(current, action, superLike)}
               onOpenAd={() => {
                 if (current.kind === "ad") openAd(current);
               }}
@@ -457,24 +513,65 @@ export function Deck({
       )}
 
       {/* Fora do card: assim o foco não se perde quando o card troca. */}
-      <div className={`relative z-10 -mt-7 mb-3 flex justify-center gap-4 ${current ? "" : "invisible"}`}>
-        <button
-          type="button"
-          aria-label="Passar"
-          onClick={() => topCard.current?.swipe("pass")}
-          className="flex h-14 w-20 items-center justify-center rounded-full bg-raised text-cream shadow-lg shadow-black/40 transition active:scale-95"
-        >
-          <X className="size-6" aria-hidden />
-        </button>
-        <button
-          type="button"
-          aria-label="Curtir"
-          onClick={() => topCard.current?.swipe("like")}
-          className="flex h-14 w-20 items-center justify-center rounded-full bg-coral text-ink shadow-lg shadow-black/40 transition active:scale-95"
-        >
-          <Heart className="size-6 fill-current" aria-hidden />
-        </button>
+      <div className="relative z-10 -mt-7 mb-3 flex flex-col items-center gap-2">
+        <div className={`flex justify-center gap-3 ${current ? "" : "invisible"}`}>
+          <button
+            type="button"
+            aria-label="Passar"
+            onClick={() => act("pass")}
+            className="flex h-14 w-18 items-center justify-center rounded-full bg-raised text-cream shadow-lg shadow-black/40 transition active:scale-95"
+          >
+            <X className="size-6" aria-hidden />
+          </button>
+
+          {/* Só para pessoas: super like em anúncio não existe. */}
+          <button
+            type="button"
+            aria-label={`Super like${quota.supers_left > 0 ? ` (${quota.supers_left} restantes)` : " esgotado"}`}
+            onClick={() => act("like", true)}
+            disabled={current?.kind === "ad"}
+            className="relative flex h-14 w-18 items-center justify-center rounded-full bg-raised text-coral shadow-lg shadow-black/40 transition active:scale-95 disabled:opacity-40"
+          >
+            <Star className="size-6 fill-current" aria-hidden />
+            {quota.supers_left > 0 && (
+              <span className="absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-full bg-coral text-[0.65rem] font-bold text-ink tabular-nums">
+                {quota.supers_left}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            aria-label="Curtir"
+            onClick={() => act("like")}
+            className="flex h-14 w-18 items-center justify-center rounded-full bg-coral text-ink shadow-lg shadow-black/40 transition active:scale-95"
+          >
+            <Heart className="size-6 fill-current" aria-hidden />
+          </button>
+        </div>
+
+        {/* Só o free vê contador: para quem é Pro não há número nenhum a mostrar. */}
+        {quota.swipes_left !== null && (
+          <p className="text-xs text-muted" role="status">
+            {quota.swipes_left > 0 ? (
+              <>
+                <span className="font-semibold text-cream tabular-nums">{quota.swipes_left}</span>{" "}
+                {quota.swipes_left === 1 ? "swipe restante hoje" : "swipes restantes hoje"}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setProReason("swipes")}
+                className="font-semibold text-coral underline-offset-2 hover:underline"
+              >
+                Seus swipes de hoje acabaram
+              </button>
+            )}
+          </p>
+        )}
       </div>
+
+      <ProSheet reason={proReason} onClose={() => setProReason(null)} />
 
       <AnimatePresence>
         {match && (

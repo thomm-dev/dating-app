@@ -6,12 +6,18 @@ import { BottomNav } from "@/components/bottom-nav";
 import { GradientBackground } from "@/components/gradient-background";
 import { InstallPrompt } from "@/components/install-prompt";
 import { Wordmark } from "@/components/wordmark";
-import { STORY_COUNT } from "@/lib/config";
+import {
+  FREE_SUPER_LIKES_PER_DAY,
+  FREE_SWIPES_PER_DAY,
+  PRO_SUPER_LIKES_PER_DAY,
+  STORY_COUNT,
+} from "@/lib/config";
 import { loadDeckItems } from "@/lib/deck-server";
 import { requireMember } from "@/lib/dal";
 import { signPaths } from "@/lib/media";
 import { createClient } from "@/lib/supabase/server";
-import type { StoryMedia, StoryProfile, StoryRow } from "@/lib/types";
+import type { StoryMedia, StoryProfile, StoryRow, SwipeQuota } from "@/lib/types";
+import { DailyCheckIn } from "./daily-check-in";
 import { Deck } from "./deck";
 import { Stories } from "./stories";
 
@@ -22,14 +28,25 @@ async function Content() {
   const supabase = await createClient();
 
   // O deck já vem com os anúncios intercalados. Para quem é Pro, só pessoas.
-  const [deck, stories, feed] = await Promise.all([
+  const [deck, stories, feed, quota] = await Promise.all([
     loadDeckItems(supabase, profile),
     supabase.rpc("story_profiles", { p_limit: STORY_COUNT }),
     supabase.rpc("story_feed"),
+    supabase.rpc("swipe_quota"),
   ]);
 
   if (stories.error) console.error("story_profiles", stories.error);
   if (feed.error) console.error("story_feed", feed.error);
+  if (quota.error) console.error("swipe_quota", quota.error);
+
+  // Se a leitura do saldo falhar, a tela mostra o dia cheio em vez de travar o deck: o
+  // limite de verdade é o do banco, que recusa o swipe e devolve o card.
+  const swipeQuota: SwipeQuota = (quota.data as SwipeQuota | null) ?? {
+    pro: profile.is_pro,
+    swipes_left: profile.is_pro ? null : FREE_SWIPES_PER_DAY,
+    supers_left: profile.is_pro ? PRO_SUPER_LIKES_PER_DAY : FREE_SUPER_LIKES_PER_DAY,
+    supers_bonus: 0,
+  };
 
   const storyProfiles = (stories.data ?? []) as StoryProfile[];
   const feedRows = (feed.data ?? []) as StoryRow[];
@@ -119,6 +136,7 @@ async function Content() {
       <Deck
         initialItems={deck?.items ?? []}
         initialSpareAd={deck?.spareAd ?? null}
+        initialQuota={swipeQuota}
         viewer={{
           name: profile.nickname ?? profile.name,
           photoUrl: avatarUrl ?? null,
@@ -132,6 +150,10 @@ async function Content() {
 
       {/* Boolean, e não !== null: antes da migration 0003 a coluna vem undefined. */}
       <InstallPrompt installed={Boolean(profile.app_installed_at)} />
+
+      {/* Conta o login do dia e, quando há giro, abre a roleta. É aqui porque é onde todo
+          mundo cai ao abrir o app. */}
+      <DailyCheckIn />
     </>
   );
 }

@@ -39,6 +39,7 @@ export async function toDeckCards(
     sameRegion: sameRegion(viewer, profile),
     church: churchLabel(profile.church),
     sameChurch: profile.church !== null && profile.church === viewer.church,
+    superLikedMe: profile.super_liked_me === true,
   }));
 }
 

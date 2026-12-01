@@ -909,7 +909,7 @@ await bia.reload();
 await bia.getByRole("heading", { name: /Jotinha/ }).waitFor();
 check("visita ao perfil conta uma vez por dia", (await countRows(`profile_views where profile_id='${userId}'`)) === 1);
 
-// Métricas e quem te curtiu saíram do Pro: o free vê as duas coisas, sem upsell.
+// As métricas continuam de graça; quem são as pessoas é que voltou a ser do Pro.
 await user.goto(`${APP}/perfil/${userId}`);
 const statsCard = user.getByRole("region", { name: "Métricas do perfil" });
 await statsCard.waitFor();
@@ -927,12 +927,29 @@ await user.waitForURL("**/curtidas");
 await user.getByRole("heading", { name: "Quem te curtiu" }).waitFor();
 // A rota anterior fica oculta no DOM, e só os links visíveis são da tela atual.
 const likerLinks = user.locator('main a[href^="/perfil/"]:visible');
-await likerLinks.first().waitFor();
-check("free vê quem curtiu", (await likerLinks.count()) === likesReceived, { likesReceived });
+
+// No free a lista fica fechada, mas o número aparece: é o que faz a assinatura valer.
+await user.getByText(new RegExp(`Mais ${likesReceived} pessoas? curti`)).waitFor();
+check("free não vê quem deu like comum", (await likerLinks.count()) === 0);
 await shot(user, "35-quem-curtiu");
 
-// O Pro agora só serve para o WhatsApp: é o único lugar que ainda pede assinatura.
+// Super like fura o paywall: é por ele que o free sabe que foi curtido.
+await sql(`update swipes set is_super = true where target_id='${userId}' and action='like'
+  and swiper_id = (select swiper_id from swipes where target_id='${userId}' and action='like' order by swiper_id limit 1)`);
+await user.reload();
+await likerLinks.first().waitFor();
+check("free vê quem deu super like", (await likerLinks.count()) === 1);
+check(
+  "o resto da lista continua fechado",
+  await user.getByText(new RegExp(`Mais ${likesReceived - 1} pessoas? curti`)).isVisible(),
+);
+
+// O Pro abre a lista inteira.
 await sql(`update profiles set is_pro = true where id='${userId}'`);
+await user.reload();
+await likerLinks.first().waitFor();
+check("Pro vê todo mundo que curtiu", (await likerLinks.count()) === likesReceived, { likesReceived });
+await sql(`update swipes set is_super = false where target_id='${userId}'`);
 
 // Quem é Pro chama direto do match.
 await sql(`delete from swipes where swiper_id='${userId}'`);
@@ -1007,6 +1024,14 @@ await sql(`update profiles set is_pro = false where id='${userId}'`);
 
 // ---- eventos
 {
+  // A aba virou do Pro: o free recebe a oferta no lugar da agenda, sem carregar evento.
+  await user.goto(`${APP}/eventos`);
+  await user.getByRole("heading", { name: "Eventos são do Pro" }).waitFor();
+  check("free não vê a agenda", (await user.getByRole("link", { name: "Criar" }).count()) === 0);
+  await shot(user, "40-eventos-pro");
+
+  await sql(`update profiles set is_pro = true where id in ('${userId}', '${members.bia.id}')`);
+
   await user.goto(`${APP}/eventos`);
   await user.getByRole("heading", { name: "Eventos" }).waitFor();
   await user.waitForLoadState("networkidle");
@@ -1068,6 +1093,8 @@ await sql(`update profiles set is_pro = false where id='${userId}'`);
   check("dono exclui o evento", (await countRows(`events where id='${eventId}'`)) === 0);
   const filesLeft = await (await fetch(`${BACKEND}/__files`)).json();
   check("foto do evento sai do Storage", !filesLeft.some((key) => key.endsWith(eventFile)), eventFile);
+
+  await sql(`update profiles set is_pro = false where id in ('${userId}', '${members.bia.id}')`);
 }
 
 // ---- preferências

@@ -71,6 +71,18 @@ export async function requireMember(): Promise<Member> {
   return viewer;
 }
 
+/**
+ * Telas que são só de quem assina (hoje, Eventos). O banco já recusa os dados a quem não
+ * é Pro — isto evita a tela vazia e manda a pessoa para a oferta.
+ *
+ * Lê `profile.is_pro` já corrigido por `withProStatus`: quem venceu cai aqui também.
+ */
+export async function requirePro(): Promise<Member> {
+  const viewer = await requireMember();
+  if (!viewer.profile.is_pro) redirect("/pro");
+  return viewer;
+}
+
 export async function requireAdmin(): Promise<Viewer> {
   const viewer = await getViewer();
   if (!viewer) redirect("/entrar");

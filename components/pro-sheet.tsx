@@ -1,18 +1,43 @@
 "use client";
 
 import Link from "next/link";
-import { Crown, MessageCircle } from "lucide-react";
+import { CalendarDays, Crown, Heart, MessageCircle, Star, Layers } from "lucide-react";
 import { BottomSheet } from "@/components/bottom-sheet";
-import { PRO_PRICE_LABEL } from "@/lib/config";
+import {
+  FREE_SWIPES_PER_DAY,
+  PRO_PRICE_LABEL,
+  PRO_SUPER_LIKES_PER_DAY,
+} from "@/lib/config";
 
-// O Pro vende só o contato no WhatsApp: o resto do app é de graça.
-export type ProReason = "whatsapp";
+// Cada motivo é um lugar onde o free esbarra no limite. O texto fala do que acabou de
+// acontecer, não do produto: "seus swipes de hoje acabaram" vende melhor que "assine".
+export type ProReason = "whatsapp" | "swipes" | "superlikes" | "eventos" | "curtidas";
 
 const COPY = {
   whatsapp: {
     title: "WhatsApp é do Pro",
     text: "Assine para chamar no WhatsApp direto do perfil.",
     icon: MessageCircle,
+  },
+  swipes: {
+    title: "Seus swipes de hoje acabaram",
+    text: `No plano gratuito são ${FREE_SWIPES_PER_DAY} por dia. Com o Pro você desliza sem limite e volta a ver todo mundo agora.`,
+    icon: Layers,
+  },
+  superlikes: {
+    title: "Super like esgotado",
+    text: `Você já usou o super like de hoje. O Pro tem ${PRO_SUPER_LIKES_PER_DAY} por dia — e quem recebe sabe na hora que foi você.`,
+    icon: Star,
+  },
+  eventos: {
+    title: "Eventos são do Pro",
+    text: "Encontros, cultos e sorteios da comunidade ficam abertos para quem assina.",
+    icon: CalendarDays,
+  },
+  curtidas: {
+    title: "Veja quem curtiu você",
+    text: "No plano gratuito só aparece quem mandou super like. O Pro mostra a lista inteira.",
+    icon: Heart,
   },
 } as const;
 

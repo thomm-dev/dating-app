@@ -9,24 +9,50 @@ import { requireMember } from "@/lib/dal";
 import { emailLayout, sendEmailToUser } from "@/lib/email";
 import { signPaths } from "@/lib/media";
 import { notifyUser } from "@/lib/push";
+import { rewardLink } from "@/lib/rewards";
 import { siteOrigin } from "@/lib/site";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type {
+  CheckInResult,
   DeckLoad,
+  SpinResult,
   StoryAudienceMember,
   StoryAudienceRow,
   StoryMediaType,
   SwipeAction,
+  SwipeQuota,
+  SwipeStatus,
 } from "@/lib/types";
 
-export type SwipeResult = { ok: true; match: boolean; whatsapp: string | null } | { ok: false };
+// `status` conta por que o swipe não valeu, e `quota` é o saldo depois dele. Sem os dois a
+// tela teria que adivinhar quando mostrar o Pro, ou perguntar o saldo numa segunda volta.
+export type SwipeResult =
+  | {
+      ok: true;
+      status: SwipeStatus;
+      match: boolean;
+      whatsapp: string | null;
+      quota: SwipeQuota;
+    }
+  | { ok: false };
+
+// O que `record_swipe` devolve no jsonb.
+type SwipeRow = {
+  status: SwipeStatus;
+  match: boolean;
+  pro: boolean;
+  swipes_left: number | null;
+  supers_left: number;
+  supers_bonus: number;
+};
 
 export type StoryResult = { ok: true } | { ok: false; message: string };
 
 const swipeSchema = z.object({
   targetId: z.uuid(),
   action: z.enum(["like", "pass"]),
+  superLike: z.boolean(),
 });
 
 const storySchema = z.object({
@@ -60,14 +86,21 @@ export async function markAppInstalled() {
 }
 
 // Sem requireMember: a RPC já exige sessão e perfil completo, e o swipe precisa ser rápido.
-export async function recordSwipe(targetId: string, action: SwipeAction): Promise<SwipeResult> {
-  const parsed = swipeSchema.safeParse({ targetId, action });
+// O limite diário também é dela: conferir aqui não adiantaria, porque o token da pessoa
+// alcança a API do banco direto.
+export async function recordSwipe(
+  targetId: string,
+  action: SwipeAction,
+  superLike = false,
+): Promise<SwipeResult> {
+  const parsed = swipeSchema.safeParse({ targetId, action, superLike });
   if (!parsed.success) return { ok: false };
 
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("record_swipe", {
     p_target: parsed.data.targetId,
     p_action: parsed.data.action,
+    p_super: parsed.data.superLike,
   });
 
   if (error) {
@@ -75,7 +108,19 @@ export async function recordSwipe(targetId: string, action: SwipeAction): Promis
     return { ok: false };
   }
 
-  if (data !== true) return { ok: true, match: false, whatsapp: null };
+  const row = data as SwipeRow;
+  const quota: SwipeQuota = {
+    pro: row.pro,
+    swipes_left: row.swipes_left,
+    supers_left: row.supers_left,
+    supers_bonus: row.supers_bonus ?? 0,
+  };
+
+  // Limite estourado ou sem match: nada a notificar, e a tela decide o que mostrar pelo
+  // status.
+  if (row.status !== "ok" || !row.match) {
+    return { ok: true, status: row.status, match: false, whatsapp: null, quota };
+  }
 
   const origin = await siteOrigin();
 
@@ -107,7 +152,41 @@ export async function recordSwipe(targetId: string, action: SwipeAction): Promis
     .eq("user_id", parsed.data.targetId)
     .maybeSingle();
 
-  return { ok: true, match: true, whatsapp: contact?.whatsapp ?? null };
+  return { ok: true, status: "ok", match: true, whatsapp: contact?.whatsapp ?? null, quota };
+}
+
+/**
+ * Conta o login do dia e devolve a sequência. Idempotente: o banco ignora a segunda
+ * chamada no mesmo dia, então a tela pode chamar sempre que abrir, sem guardar nada.
+ */
+export async function checkIn(): Promise<CheckInResult | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("check_in");
+
+  if (error) {
+    console.error("checkIn", error);
+    return null;
+  }
+
+  return data as CheckInResult;
+}
+
+/**
+ * Gira a roleta. O prêmio é sorteado no banco; aqui só volta pronto para a animação parar
+ * no lugar certo.
+ */
+export async function spinWheel(): Promise<SpinResult | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("spin_wheel");
+
+  if (error) {
+    console.error("spinWheel", error);
+    return null;
+  }
+
+  const result = data as SpinResult;
+  // O link só viaja junto com o prêmio que acabou de sair.
+  return result.prize ? { ...result, link: rewardLink(result.prize) } : result;
 }
 
 // O refill passa pelo mesmo caminho da primeira tela: sem isso, o deck pararia de

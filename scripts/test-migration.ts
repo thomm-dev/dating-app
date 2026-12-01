@@ -169,7 +169,7 @@ async function testCompatibility() {
   const pairStories = await as(ids.ana, "select id from public.story_profiles()");
   check("stories seguem a preferência", pairStories.length === 1 && pairStories[0].id === ids.dora, pairStories);
   await db.query("delete from public.stories where user_id = $1", [ids.dora]);
-  const liked = await as<{ m: boolean }>(ids.ana, "select public.record_swipe($1, 'like') as m", [ids.dora]);
+  const liked = await as<{ m: boolean }>(ids.ana, "select (public.record_swipe($1, 'like')->>'match')::boolean as m", [ids.dora]);
   check("preferência mútua permite curtir", liked[0].m === false, liked);
   await db.query("delete from public.swipes where swiper_id = $1 and target_id = $2", [ids.ana, ids.dora]);
   await clearPrefs();
@@ -238,10 +238,202 @@ async function testChat() {
   await as(ids.bruno, "select public.record_swipe($1, 'like')", [ids.ana]);
 }
 
+// Limites de uso: 5 swipes e 1 super like por dia no free, nada disso no Pro.
+//
+// Usa gente nova de propósito: os outros blocos já gastaram parte do dia deles, e um teste
+// de limite que depende do que veio antes quebra sozinho quando alguém mexe no bloco acima.
+async function testLimits() {
+  const leo = "00000000-0000-4000-8000-000000000010";
+  const alvos = Array.from({ length: 8 }, (_, i) => `00000000-0000-4000-8000-0000000000${20 + i}`);
+
+  await db.query("insert into auth.users (id) values ($1)", [leo]);
+  await db.query(
+    `insert into public.profiles (id, name, nickname, bio, gender, birth_date, photo_paths)
+     values ($1::uuid, 'Leo', 'Leozinho', 'Oi', 'male', '2000-01-01', array[$1::text || '/l.jpg'])`,
+    [leo],
+  );
+
+  for (const [index, alvo] of alvos.entries()) {
+    await db.query("insert into auth.users (id) values ($1)", [alvo]);
+    await db.query(
+      `insert into public.profiles (id, name, nickname, bio, gender, birth_date, photo_paths)
+       values ($1::uuid, $2, $2, 'Oi', 'female', '2000-01-01', array[$1::text || '/f.jpg'])`,
+      [alvo, `Alvo ${index}`],
+    );
+  }
+
+  type Result = { status: string; match: boolean; pro: boolean; swipes_left: number | null; supers_left: number };
+  const swipe = async (uid: string, target: string, action: "like" | "pass", sup = false) =>
+    (await as<{ r: Result }>(uid, "select public.record_swipe($1, $2::public.swipe_action, $3) as r", [target, action, sup]))[0].r;
+  const quota = async (uid: string) =>
+    (await as<{ q: Result }>(uid, "select public.swipe_quota() as q"))[0].q;
+  // Empurra o que já foi swipado para ontem: o teto é por dia, então isso devolve o saldo
+  // sem apagar o histórico (e sem passar dos 7 dias que fazem o "pass" voltar ao deck).
+  const newDay = (uid: string) =>
+    db.query("update public.swipes set created_at = now() - interval '2 days' where swiper_id = $1", [uid]);
+
+  // Free: 5 swipes por dia, like e pass contando junto --------------------------
+  for (let i = 0; i < 5; i += 1) {
+    const result = await swipe(leo, alvos[i], i % 2 === 0 ? "like" : "pass");
+    check(`free swipe ${i + 1} de 5 passa`, result.status === "ok", result);
+  }
+
+  const over = await swipe(leo, alvos[5], "like");
+  check("free estoura no sexto swipe", over.status === "swipe_limit", over);
+  check("o sexto não vira linha no banco", (await db.query<{ n: number }>("select count(*)::int as n from public.swipes where swiper_id = $1", [leo])).rows[0].n === 5);
+
+  const spent = await quota(leo);
+  check("saldo do free zera", spent.swipes_left === 0 && spent.pro === false, spent);
+
+  // Super like tem orçamento próprio: funciona com o teto de swipes do dia já estourado.
+  const superOnEmpty = await swipe(leo, alvos[6], "like", true);
+  check("super like não gasta do saldo de swipes", superOnEmpty.status === "ok", superOnEmpty);
+  const stillSpent = await quota(leo);
+  check("super like não mexe no contador de swipes", stillSpent.swipes_left === 0, stillSpent);
+  await db.query("delete from public.swipes where swiper_id = $1 and target_id = $2", [leo, alvos[6]]);
+
+  // Rever quem já foi decidido hoje não cobra de novo.
+  const again = await swipe(leo, alvos[0], "pass");
+  check("rever alguém de hoje não gasta saldo", again.status === "ok", again);
+
+  // Pro: sem teto ---------------------------------------------------------------
+  await db.query("update public.profiles set is_pro = true where id = $1", [leo]);
+  const proQuota = await quota(leo);
+  check("Pro não tem teto de swipe", proQuota.swipes_left === null && proQuota.pro === true, proQuota);
+  const proSwipe = await swipe(leo, alvos[5], "like");
+  check("Pro passa do sexto swipe", proSwipe.status === "ok", proSwipe);
+
+  // Super like ------------------------------------------------------------------
+  await db.query("update public.profiles set is_pro = false where id = $1", [leo]);
+  await newDay(leo);
+
+  const firstSuper = await swipe(leo, alvos[6], "like", true);
+  check("free dá 1 super like", firstSuper.status === "ok" && firstSuper.supers_left === 0, firstSuper);
+  const marked = await db.query<{ is_super: boolean }>("select is_super from public.swipes where swiper_id = $1 and target_id = $2", [leo, alvos[6]]);
+  check("super like fica gravado", marked.rows[0]?.is_super === true, marked.rows);
+
+  const secondSuper = await swipe(leo, alvos[7], "like", true);
+  check("free não dá o segundo super like", secondSuper.status === "super_limit", secondSuper);
+  const fallback = await db.query<{ n: number }>("select count(*)::int as n from public.swipes where swiper_id = $1 and target_id = $2", [leo, alvos[7]]);
+  check("super like recusado não vira like comum", fallback.rows[0].n === 0, fallback.rows);
+
+  await denied("super like não existe como pass", leo, "select public.record_swipe($1, 'pass', true)", [alvos[7]]);
+
+  // Carteira: o super like ganho sobra depois que a cota do dia acaba -------------
+  await db.query("update public.profiles set bonus_super_likes = 2 where id = $1", [leo]);
+  const withBonus = await quota(leo);
+  check("carteira soma no saldo mostrado", withBonus.supers_left === 2, withBonus);
+
+  const fromWallet = await swipe(leo, alvos[7], "like", true);
+  check("carteira paga o super like depois da cota", fromWallet.status === "ok", fromWallet);
+  const walletLeft = await db.query<{ bonus_super_likes: number }>("select bonus_super_likes from public.profiles where id = $1", [leo]);
+  check("carteira desconta 1", walletLeft.rows[0].bonus_super_likes === 1, walletLeft.rows);
+
+  // A cota do dia é gasta antes da carteira: com saldo do dia, a carteira não encosta.
+  await newDay(leo);
+  await swipe(leo, alvos[6], "like", true);
+  const untouched = await db.query<{ bonus_super_likes: number }>("select bonus_super_likes from public.profiles where id = $1", [leo]);
+  check("cota do dia vem antes da carteira", untouched.rows[0].bonus_super_likes === 1, untouched.rows);
+
+  // Pro tem 3 por dia -------------------------------------------------------------
+  await db.query("update public.profiles set is_pro = true, bonus_super_likes = 0 where id = $1", [leo]);
+  await newDay(leo);
+  const proSupers = await quota(leo);
+  check("Pro começa o dia com 3 super likes", proSupers.supers_left === 3, proSupers);
+
+  // Quem recebe super like vem primeiro no deck, e o card sabe disso.
+  await db.query("update public.profiles set is_pro = false where id = $1", [leo]);
+  await db.query("delete from public.swipes where swiper_id = $1", [leo]);
+  await db.query(
+    `insert into public.swipes (swiper_id, target_id, action, is_super)
+     values ($1, $2, 'like', true)`,
+    [alvos[7], leo],
+  );
+  const deck = await as<{ id: string; super_liked_me: boolean }>(leo, "select id, super_liked_me from public.discover_profiles()");
+  check("quem deu super like vem primeiro no deck", deck[0]?.id === alvos[7], deck.slice(0, 2));
+  check("o card marca o super like recebido", deck[0]?.super_liked_me === true, deck[0]);
+
+  await denied("anon não consulta saldo", null, "select public.swipe_quota()");
+}
+
+// Login diário: sequência de 3 dias e roleta de 1 giro por dia.
+async function testDailyLogin() {
+  const leo = "00000000-0000-4000-8000-000000000010";
+  type CheckIn = { streak: number; to_reward: number; earned_super_like: boolean; can_spin: boolean; bonus_super_likes: number };
+
+  const checkIn = async (uid: string) => (await as<{ r: CheckIn }>(uid, "select public.check_in() as r"))[0].r;
+  // Finge que o último login foi em outro dia, que é o que o relógio faria amanhã.
+  const pretendLastLogin = (uid: string, daysAgo: number) =>
+    db.query("update public.profiles set last_login_on = public.today_br() - $2::integer where id = $1", [uid, daysAgo]);
+
+  await db.query("update public.profiles set login_streak = 0, last_login_on = null, bonus_super_likes = 0 where id = $1", [leo]);
+
+  const day1 = await checkIn(leo);
+  check("primeiro login começa a sequência", day1.streak === 1 && day1.to_reward === 2, day1);
+
+  const same = await checkIn(leo);
+  check("abrir de novo no mesmo dia não adianta a sequência", same.streak === 1, same);
+
+  await pretendLastLogin(leo, 1);
+  const day2 = await checkIn(leo);
+  check("dia seguinte soma na sequência", day2.streak === 2, day2);
+
+  await pretendLastLogin(leo, 1);
+  const day3 = await checkIn(leo);
+  check("3 dias seguidos dão 1 super like", day3.streak === 3 && day3.earned_super_like === true && day3.bonus_super_likes === 1, day3);
+  check("o prêmio da sequência reinicia a contagem", day3.to_reward === 3, day3);
+
+  await pretendLastLogin(leo, 3);
+  const broken = await checkIn(leo);
+  check("pular um dia zera a sequência", broken.streak === 1, broken);
+  check("zerar não tira o que já foi ganho", broken.bonus_super_likes === 1, broken);
+
+  // Roleta ------------------------------------------------------------------------
+  type Spin = { status: string; prize?: string; can_spin: boolean; bonus_super_likes: number };
+  const spin = async (uid: string) => (await as<{ r: Spin }>(uid, "select public.spin_wheel() as r"))[0].r;
+
+  const before = await db.query<{ bonus_super_likes: number }>("select bonus_super_likes from public.profiles where id = $1", [leo]);
+  const won = await spin(leo);
+  check("a roleta entrega um prêmio", won.status === "ok" && ["super_like", "ebook", "mentoria"].includes(won.prize ?? ""), won);
+  check("o giro fecha a roleta do dia", won.can_spin === false, won);
+
+  if (won.prize === "super_like") {
+    check("super like da roleta cai na carteira", won.bonus_super_likes === before.rows[0].bonus_super_likes + 1, won);
+  } else {
+    check("prêmio que não é super like não mexe na carteira", won.bonus_super_likes === before.rows[0].bonus_super_likes, won);
+  }
+
+  const twice = await spin(leo);
+  check("só um giro por dia", twice.status === "already", twice);
+  const spinRows = await db.query<{ n: number }>("select count(*)::int as n from public.spins where user_id = $1", [leo]);
+  check("o segundo giro não vira prêmio", spinRows.rows[0].n === 1, spinRows.rows);
+
+  // Ganhar de novo o que já é seu vira super like: é o que segura a roleta no mês 2.
+  await db.query("delete from public.spins where user_id = $1", [leo]);
+  await db.query("insert into public.spins (user_id, prize, spun_on) values ($1, 'ebook', public.today_br() - 1), ($1, 'mentoria', public.today_br() - 2)", [leo]);
+  const walletBefore = (await db.query<{ bonus_super_likes: number }>("select bonus_super_likes from public.profiles where id = $1", [leo])).rows[0].bonus_super_likes;
+  const repeat = await spin(leo);
+  check("prêmio repetido vira super like", repeat.prize === "super_like" && repeat.bonus_super_likes === walletBefore + 1, repeat);
+
+  const rewards = await as<{ prize: string; total: number }>(leo, "select * from public.my_rewards()");
+  check("histórico de prêmios lista o que foi ganho", rewards.length === 3, rewards);
+
+  await denied("membro não escreve prêmio direto", leo, "insert into public.spins (user_id, prize, spun_on) values ($1, 'mentoria', public.today_br() + 1)", [leo]);
+  await denied("membro não lê a tabela de giros", leo, "select * from public.spins");
+  await denied("anon não gira a roleta", null, "select public.spin_wheel()");
+  await denied("anon não faz check-in", null, "select public.check_in()");
+  await denied("sem perfil não gira", ids.intruso, "select public.spin_wheel()");
+}
+
 async function testEvents() {
   const create = `insert into public.events (owner_id, name, description, location, organizer, starts_at, photo_paths)
     values ($1::uuid, 'Culto jovem', 'Louvor e pizza', 'Igreja Central', 'Aninha', now() + interval '2 days', array[$1::text || '/e.jpg'])
     returning id`;
+
+  // A aba inteira passou a ser do Pro: o resto deste bloco só faz sentido com Pro ligado.
+  // O gate do free é conferido no fim, com os mesmos dados.
+  await db.query("update public.profiles set is_pro = true");
+
   const [event] = await as<{ id: string }>(ids.ana, create, [ids.ana]);
   check("membro cria evento", Boolean(event?.id), event);
 
@@ -279,9 +471,32 @@ async function testEvents() {
   await db.query("update public.events set starts_at = now() - interval '1 hour' where id = $1", [event.id]);
   await denied("evento que já começou não aceita confirmação", ids.bruno, toggle, [event.id]);
 
+  // Eventos são do Pro ------------------------------------------------------
+  await db.query("update public.events set starts_at = now() + interval '2 days' where id = $1", [event.id]);
+  await db.query("update public.profiles set is_pro = false where id = $1", [ids.bruno]);
+
+  const freeList = await as(ids.bruno, "select * from public.list_events()");
+  check("free não lista eventos", freeList.length === 0, freeList);
+  const freeDetail = await as(ids.bruno, "select * from public.get_event($1)", [event.id]);
+  check("free não abre o evento", freeDetail.length === 0, freeDetail);
+  const freePeople = await as(ids.bruno, "select * from public.event_people($1)", [event.id]);
+  check("free não vê quem vai", freePeople.length === 0, freePeople);
+  const freeToggle = await errorOf(ids.bruno, toggle, [event.id]);
+  check("free não confirma presença", freeToggle === "pro_only", freeToggle);
+  await denied("free não cria evento", ids.bruno, create, [ids.bruno]);
+  const freeDirect = await as(ids.bruno, "select * from public.events");
+  check("free não lê a tabela de eventos direto", freeDirect.length === 0, freeDirect);
+
+  // O dono não perde o que criou quando o Pro vence: senão o evento ficaria órfão.
+  await db.query("update public.profiles set is_pro = false where id = $1", [ids.ana]);
+  const ownerDirect = await as(ids.ana, "select * from public.events");
+  check("dono sem Pro ainda alcança o próprio evento", ownerDirect.length === 1, ownerDirect);
+
   await as(ids.ana, "delete from public.events where id = $1", [event.id]);
   const left = await db.query("select 1 from public.event_attendees where event_id = $1", [event.id]);
   check("excluir o evento leva as presenças", left.rows.length === 0, left.rows);
+
+  await db.query("update public.profiles set is_pro = false");
 }
 
 async function testDeck() {
@@ -299,12 +514,12 @@ async function testDeck() {
     order,
   );
 
-  const relike = await as<{ m: boolean }>(ids.bruno, "select public.record_swipe($1, 'like') as m", [ids.ana]);
+  const relike = await as<{ m: boolean }>(ids.bruno, "select (public.record_swipe($1, 'like')->>'match')::boolean as m", [ids.ana]);
   check("curtir de novo não repete o match", relike[0].m === false, relike);
   await as(ids.bruno, "select public.record_swipe($1, 'pass')", [ids.ana]);
   const noMatch = await as(ids.ana, "select * from public.my_matches()");
   check("passar desfaz o match", noMatch.length === 0, noMatch);
-  const back = await as<{ m: boolean }>(ids.bruno, "select public.record_swipe($1, 'like') as m", [ids.ana]);
+  const back = await as<{ m: boolean }>(ids.bruno, "select (public.record_swipe($1, 'like')->>'match')::boolean as m", [ids.ana]);
   check("curtir depois de passar é match de novo", back[0].m === true, back);
   const swipes = await db.query<{ n: number }>("select count(*)::int as n from public.swipes where swiper_id = $1 and target_id = $2", [ids.bruno, ids.ana]);
   check("rever não duplica o swipe", swipes.rows[0].n === 1, swipes.rows);
@@ -455,16 +670,33 @@ async function testInsights() {
   await denied("membro não lê visitas direto", ids.ana, "select * from public.profile_views");
   await denied("anon não vê métricas", null, "select * from public.my_insights()");
 
-  // Métricas e quem te curtiu saíram do Pro: valem para qualquer membro.
+  // As métricas continuam de graça: o número de curtidas aparece para todo mundo. Quem são
+  // essas pessoas é que voltou a ser do Pro.
   const insights = await as<{ profile_views: number | string; likes_received: number | string }>(ids.ana, "select * from public.my_insights()");
   check(
     "free vê visitas e curtidas",
     Number(insights[0]?.profile_views) === 1 && Number(insights[0]?.likes_received) === 1,
     insights,
   );
-  const likers = await as<{ id: string }>(ids.ana, "select * from public.my_likers()");
-  check("free vê quem curtiu", likers.length === 1 && likers[0].id === ids.bruno, likers);
-  check("quem curtiu não expõe birth_date", !("birth_date" in likers[0]), likers[0]);
+
+  const likersOf = (uid: string) => as<{ id: string; is_super: boolean }>(uid, "select * from public.my_likers()");
+
+  const hidden = await likersOf(ids.ana);
+  check("free não vê quem deu like comum", hidden.length === 0, hidden);
+
+  // Super like fura o paywall: é o que faz o free saber que foi curtido.
+  await db.query("update public.swipes set is_super = true where swiper_id = $1 and target_id = $2", [ids.bruno, ids.ana]);
+  const superLiker = await likersOf(ids.ana);
+  check("free vê quem deu super like", superLiker.length === 1 && superLiker[0].id === ids.bruno, superLiker);
+  check("a lista marca o super like", superLiker[0]?.is_super === true, superLiker[0]);
+  check("quem curtiu não expõe birth_date", !("birth_date" in superLiker[0]), superLiker[0]);
+
+  await db.query("update public.swipes set is_super = false where swiper_id = $1 and target_id = $2", [ids.bruno, ids.ana]);
+  await db.query("update public.profiles set is_pro = true where id = $1", [ids.ana]);
+  const proLikers = await likersOf(ids.ana);
+  check("Pro vê quem deu like comum", proLikers.length === 1 && proLikers[0].id === ids.bruno, proLikers);
+  await db.query("update public.profiles set is_pro = false where id = $1", [ids.ana]);
+
   const ghostInsights = await as(ids.intruso, "select * from public.my_insights()");
   check("sem perfil não recebe métricas", ghostInsights.length === 0, ghostInsights);
 }
@@ -681,11 +913,11 @@ async function run() {
   check("sem perfil, descoberta vazia", ghost.length === 0, ghost);
 
   // Swipes e match
-  const first = await as<{ m: boolean }>(ids.ana, "select public.record_swipe($1, 'like') as m", [ids.bruno]);
+  const first = await as<{ m: boolean }>(ids.ana, "select (public.record_swipe($1, 'like')->>'match')::boolean as m", [ids.bruno]);
   check("primeiro like não é match", first[0].m === false, first);
-  const second = await as<{ m: boolean }>(ids.bruno, "select public.record_swipe($1, 'like') as m", [ids.ana]);
+  const second = await as<{ m: boolean }>(ids.bruno, "select (public.record_swipe($1, 'like')->>'match')::boolean as m", [ids.ana]);
   check("like de volta é match", second[0].m === true, second);
-  const pass = await as<{ m: boolean }>(ids.ana, "select public.record_swipe($1, 'pass') as m", [ids.carlos]);
+  const pass = await as<{ m: boolean }>(ids.ana, "select (public.record_swipe($1, 'pass')->>'match')::boolean as m", [ids.carlos]);
   check("dispensar não é match", pass[0].m === false, pass);
   const afterSwipes = await as(ids.ana, "select * from public.discover_profiles()");
   // O deck não repete na hora: a volta do "pass" depois de 7 dias é testada em testDeck.
@@ -717,6 +949,8 @@ async function run() {
   await testAds();
   await testChat();
   await testEvents();
+  await testLimits();
+  await testDailyLogin();
 
   // Assinaturas
   await db.query("insert into public.subscriptions (user_id, checkout_id) values ($1, 'bill_1')", [ids.ana]);

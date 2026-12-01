@@ -22,6 +22,18 @@ export const MAX_PHOTO_EDGE = 1440;
 export const INVITE_TTL_DAYS = 7;
 export const SIGNED_URL_TTL_SECONDS = 60 * 60;
 
+// Limites de uso por dia. Quem manda são os números de `public.swipe_limits()` no banco:
+// aqui é só o que a tela promete, e os dois têm que andar juntos. O dia vira às 00h de
+// Brasília, não no UTC.
+export const FREE_SWIPES_PER_DAY = 5;
+export const FREE_SUPER_LIKES_PER_DAY = 1;
+export const PRO_SUPER_LIKES_PER_DAY = 3;
+
+// Dias seguidos de login que valem 1 super like, e os prêmios da roleta diária. As chances
+// vivem em `public.spin_wheel()`: sortear no cliente seria só uma animação, porque quem
+// chama a API direto escolheria o próprio prêmio.
+export const LOGIN_STREAK_REWARD = 3;
+
 export const DECK_SIZE = 20;
 export const STORY_COUNT = 12;
 export const STORY_TTL_HOURS = 24;

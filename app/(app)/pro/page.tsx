@@ -1,18 +1,49 @@
-import { Bookmark, ChevronDown, Crown, MessageCircle, Ticket, UsersRound } from "lucide-react";
+import {
+  Bookmark,
+  CalendarDays,
+  ChevronDown,
+  Crown,
+  Heart,
+  Infinity as InfinityIcon,
+  MessageCircle,
+  Star,
+  UsersRound,
+} from "lucide-react";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { BackButton } from "@/components/back-button";
 import { Wordmark } from "@/components/wordmark";
 import { isAbacatePayConfigured } from "@/lib/abacatepay";
-import { APP_NAME, PRO_PRICE_LABEL } from "@/lib/config";
+import { APP_NAME, PRO_PRICE_LABEL, PRO_SUPER_LIKES_PER_DAY } from "@/lib/config";
 import { requireMember } from "@/lib/dal";
 import { createClient } from "@/lib/supabase/server";
 import { CancelForm, CheckoutForm, PaymentPending } from "./pro-forms";
 
 export const metadata: Metadata = { title: "Pro" };
 
-// O Pro é só o WhatsApp. Stories, quem te curtiu e as métricas são de graça para todo mundo.
+// O que o plano gratuito não tem. A ordem é a do que mais dói no dia a dia: primeiro o
+// limite de swipes, depois o que a pessoa deixa de ver.
 const BENEFITS = [
+  {
+    icon: InfinityIcon,
+    title: "Swipes sem limite",
+    text: "No plano gratuito são 5 por dia. No Pro você desliza o quanto quiser.",
+  },
+  {
+    icon: Heart,
+    title: "Veja quem curtiu você",
+    text: "A lista inteira de quem demonstrou interesse, e não só quem mandou super like.",
+  },
+  {
+    icon: Star,
+    title: `${PRO_SUPER_LIKES_PER_DAY} super likes por dia`,
+    text: "Você aparece primeiro no deck da pessoa, e ela sabe na hora que foi você.",
+  },
+  {
+    icon: CalendarDays,
+    title: "Eventos da comunidade",
+    text: "Encontros, cultos e sorteios: veja a agenda, confirme presença e crie os seus.",
+  },
   {
     icon: MessageCircle,
     title: "Converse no WhatsApp",
@@ -20,19 +51,14 @@ const BENEFITS = [
   },
   {
     icon: UsersRound,
-    title: "Entre no grupo no WhatsApp",
-    text: "Participe de grupos exclusivos com pessoas que compartilham seus interesses.",
-  },
-  {
-    icon: Ticket,
-    title: "Eventos e Sorteios Exclusivos",
-    text: "Participe de sorteios e eventos com a comunidade.",
+    title: "Navegue sem anúncios",
+    text: "O deck fica só com pessoas, sem patrocínio no meio.",
   },
   {
     icon: Bookmark,
-    title: "Acesso a estudos Bíblicos",
+    title: "Acesso a estudos bíblicos",
     text: "Estude a palavra de Deus com outros membros da comunidade sob o mesmo propósito.",
-  }
+  },
 ];
 
 // Onde o navegador não anima ::details-content, o item só abre sem transição.
