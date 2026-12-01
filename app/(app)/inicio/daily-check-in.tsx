@@ -38,29 +38,54 @@ const PRIZES: Record<SpinPrize, { label: string; icon: typeof Star; title: strin
 };
 
 // Seis fatias para a roda não parecer vazia, com os prêmios alternados. A chance de cada
-// um está no banco, não aqui: isto é só o desenho.
-const SEGMENTS: SpinPrize[] = ["super_like", "ebook", "super_like", "mentoria", "super_like", "ebook"];
-const SEGMENT_ANGLE = 360 / SEGMENTS.length;
-const TURNS = 5;
+// um está no banco, não aqui: isto é só o desenho. A cor vem junto da fatia, e não de um
+// `index % 2`, para a cor do ícone acompanhar o fundo em que ele cai.
+const SLICES: { prize: SpinPrize; background: string; ink: string }[] = [
+  { prize: "super_like", background: "var(--color-coral)", ink: "text-ink" },
+  { prize: "ebook", background: "var(--color-line)", ink: "text-cream" },
+  { prize: "super_like", background: "var(--color-coral)", ink: "text-ink" },
+  { prize: "mentoria", background: "var(--color-coral-deep)", ink: "text-cream" },
+  { prize: "super_like", background: "var(--color-coral)", ink: "text-ink" },
+  { prize: "ebook", background: "var(--color-line)", ink: "text-cream" },
+];
 
-const WHEEL_BACKGROUND = `conic-gradient(${SEGMENTS.map(
-  (prize, index) =>
-    `${prize === "mentoria" ? "var(--color-coral-deep)" : index % 2 === 0 ? "var(--color-coral)" : "var(--color-raised)"} ${
-      index * SEGMENT_ANGLE
-    }deg ${(index + 1) * SEGMENT_ANGLE}deg`,
+const SEGMENT_ANGLE = 360 / SLICES.length;
+const TURNS = 5;
+// Distância do centro até o ícone. A roda tem 14rem (size-56), então o raio é 7rem: 4.6rem
+// deixa o ícone fora do miolo e longe da borda.
+const ICON_RADIUS = "4.6rem";
+
+// O conic-gradient começa às 12h e anda no sentido horário, que é o mesmo sentido em que os
+// ícones são posicionados abaixo: fatia e ícone usam o mesmo ângulo.
+const WHEEL_BACKGROUND = `conic-gradient(${SLICES.map(
+  ({ background }, index) =>
+    `${background} ${index * SEGMENT_ANGLE}deg ${(index + 1) * SEGMENT_ANGLE}deg`,
 ).join(", ")})`;
 
-// Leva o centro da fatia sorteada até o ponteiro, que fica às 12h.
-function angleFor(prize: SpinPrize, spins: number) {
-  const matches = SEGMENTS.flatMap((segment, index) => (segment === prize ? [index] : []));
+// Um fio claro em cada divisa, para as fatias da mesma cor não se fundirem.
+const WHEEL_DIVIDERS = `repeating-conic-gradient(from 0deg, rgba(246, 239, 233, 0.22) 0deg 0.5deg, transparent 0.5deg ${SEGMENT_ANGLE}deg)`;
+
+/**
+ * Para onde girar: o ângulo final leva o centro da fatia sorteada até o ponteiro, às 12h.
+ *
+ * Soma em cima do ângulo atual em vez de devolver um deslocamento: a roda não volta para o
+ * zero entre um giro e outro, e um deslocamento fixo faria o segundo giro parar fora do
+ * centro da fatia.
+ */
+function nextAngle(current: number, prize: SpinPrize) {
+  const matches = SLICES.flatMap((slice, index) => (slice.prize === prize ? [index] : []));
   const index = matches[Math.floor(Math.random() * matches.length)] ?? 0;
-  return spins * 360 - (index * SEGMENT_ANGLE + SEGMENT_ANGLE / 2);
+
+  // Quanto a roda precisa estar rotacionada, módulo 360, para esta fatia ficar no topo.
+  const resting = 360 - (index * SEGMENT_ANGLE + SEGMENT_ANGLE / 2);
+
+  return (Math.floor(current / 360) + TURNS) * 360 + resting;
 }
 
 function Wheel({ angle, spinning }: { angle: number; spinning: boolean }) {
   return (
     <div className="relative mx-auto mt-6 size-56">
-      {/* Ponteiro */}
+      {/* Ponteiro fixo às 12h: é a roda que gira por baixo dele. */}
       <span
         aria-hidden
         className="absolute -top-1 left-1/2 z-10 size-0 -translate-x-1/2 border-x-8 border-t-14 border-x-transparent border-t-cream drop-shadow"
@@ -68,33 +93,38 @@ function Wheel({ angle, spinning }: { angle: number; spinning: boolean }) {
 
       <div
         aria-hidden
-        className="size-full rounded-full border-4 border-cream/15"
+        className="absolute inset-0 overflow-hidden rounded-full ring-4 ring-cream/10"
         style={{
           background: WHEEL_BACKGROUND,
           transform: `rotate(${angle}deg)`,
           transition: spinning ? "transform 3.4s cubic-bezier(0.12, 0.72, 0.1, 1)" : "none",
         }}
       >
-        {SEGMENTS.map((prize, index) => {
+        <span aria-hidden className="absolute inset-0" style={{ background: WHEEL_DIVIDERS }} />
+
+        {SLICES.map(({ prize, ink }, index) => {
           const Icon = PRIZES[prize].icon;
+
           return (
             <span
               key={index}
-              className="absolute top-1/2 left-1/2 flex size-7 items-center justify-center text-ink"
+              className="absolute top-1/2 left-1/2 block"
               style={{
-                transform: `rotate(${index * SEGMENT_ANGLE + SEGMENT_ANGLE / 2}deg) translateY(-5.25rem)`,
+                // O `translate(-50%, -50%)` é o que põe o centro do ícone sobre o centro da
+                // roda antes de ele ser empurrado para fora: sem ele cada ícone orbita meio
+                // ícone deslocado, e a roda inteira parece torta.
+                transform: `translate(-50%, -50%) rotate(${
+                  index * SEGMENT_ANGLE + SEGMENT_ANGLE / 2
+                }deg) translateY(-${ICON_RADIUS})`,
               }}
             >
-              <Icon
-                className={`size-5 ${prize === "ebook" && index % 2 === 1 ? "text-cream" : "text-ink"}`}
-                aria-hidden
-              />
+              <Icon className={`size-5 ${ink}`} aria-hidden />
             </span>
           );
         })}
       </div>
 
-      <span className="absolute top-1/2 left-1/2 flex size-14 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-ink text-coral ring-4 ring-cream/15">
+      <span className="absolute top-1/2 left-1/2 flex size-14 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-ink text-coral ring-4 ring-cream/10">
         <Gift className="size-6" aria-hidden />
       </span>
     </div>
@@ -150,7 +180,7 @@ export function DailyCheckIn() {
     // Numa variável: dentro do callback o TypeScript não mantém o estreitamento feito no
     // `if` acima, porque a propriedade poderia mudar até lá.
     const won = result.prize;
-    setAngle((current) => current + angleFor(won, TURNS));
+    setAngle((current) => nextAngle(current, won));
 
     // Espera a roda parar antes de contar o que saiu.
     window.setTimeout(() => {
