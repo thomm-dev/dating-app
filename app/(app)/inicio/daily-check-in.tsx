@@ -26,7 +26,7 @@ const PRIZES: Record<SpinPrize, { label: string; icon: typeof Star; title: strin
   ebook: {
     label: "E-book",
     icon: BookOpen,
-    title: "E-book de estudo bíblico",
+    title: "Estudo bíblico",
     text: "O material é seu. O link fica guardado no seu perfil, em Meus prêmios.",
   },
   mentoria: {
@@ -191,7 +191,11 @@ export function DailyCheckIn() {
 
       <BottomSheet open={open} onClose={() => setOpen(false)} labelledBy="roleta-title">
         <h2 id="roleta-title" className="font-display text-2xl font-semibold">
-          {prizeCopy ? prizeCopy.title : status.earned_super_like ? "3 dias seguidos!" : "Roleta do dia"}
+          {prizeCopy
+            ? `${prizeCopy.title}${prize?.edition ? ` nº ${prize.edition}` : ""}`
+            : status.earned_super_like
+              ? "3 dias seguidos!"
+              : "Roleta do dia"}
         </h2>
 
         {prizeCopy ? (

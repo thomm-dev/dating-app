@@ -408,15 +408,53 @@ async function testDailyLogin() {
   const spinRows = await db.query<{ n: number }>("select count(*)::int as n from public.spins where user_id = $1", [leo]);
   check("o segundo giro não vira prêmio", spinRows.rows[0].n === 1, spinRows.rows);
 
-  // Ganhar de novo o que já é seu vira super like: é o que segura a roleta no mês 2.
+  // Mentoria não repete: a segunda vira super like, porque custa gente, não link. O e-book
+  // pode repetir, e cada vitória sorteia uma das 5 edições.
   await db.query("delete from public.spins where user_id = $1", [leo]);
-  await db.query("insert into public.spins (user_id, prize, spun_on) values ($1, 'ebook', public.today_br() - 1), ($1, 'mentoria', public.today_br() - 2)", [leo]);
-  const walletBefore = (await db.query<{ bonus_super_likes: number }>("select bonus_super_likes from public.profiles where id = $1", [leo])).rows[0].bonus_super_likes;
-  const repeat = await spin(leo);
-  check("prêmio repetido vira super like", repeat.prize === "super_like" && repeat.bonus_super_likes === walletBefore + 1, repeat);
+  await db.query("insert into public.spins (user_id, prize, spun_on) values ($1, 'mentoria', public.today_br() - 1)", [leo]);
 
-  const rewards = await as<{ prize: string; total: number }>(leo, "select * from public.my_rewards()");
-  check("histórico de prêmios lista o que foi ganho", rewards.length === 3, rewards);
+  // Vários giros: um sorteio só não diria nada sobre um prêmio de 7%.
+  const drawn: string[] = [];
+  for (let round = 0; round < 40; round += 1) {
+    await db.query("delete from public.spins where user_id = $1 and spun_on = public.today_br()", [leo]);
+    const result = await spin(leo);
+    if (result.prize) drawn.push(result.prize);
+  }
+  check("mentoria não sai duas vezes", !drawn.includes("mentoria"), drawn.length);
+  check("os 40 giros entregaram prêmio", drawn.length === 40, drawn.length);
+
+  const ebooks = await db.query<{ edition: number | null; n: number }>(
+    "select edition, count(*)::int as n from public.spins where user_id = $1 and prize = 'ebook' group by edition order by edition",
+    [leo],
+  );
+  check("todo e-book sai com edição", ebooks.rows.every((row) => row.edition !== null), ebooks.rows);
+  check(
+    "a edição fica entre 1 e 5",
+    ebooks.rows.every((row) => Number(row.edition) >= 1 && Number(row.edition) <= 5),
+    ebooks.rows,
+  );
+  let outOfRange = false;
+  try {
+    await db.query(
+      "insert into public.spins (user_id, prize, edition, spun_on) values ($1, 'ebook', 9, public.today_br() + 10)",
+      [leo],
+    );
+  } catch {
+    outOfRange = true;
+  }
+  check("edição fora da faixa é recusada", outOfRange);
+
+  const rewards = await as<{ prize: string; edition: number | null; total: number }>(leo, "select * from public.my_rewards()");
+  const historyEditions = new Set(
+    rewards.filter((row) => row.prize === "ebook").map((row) => Number(row.edition)),
+  );
+  check(
+    "histórico separa uma linha por edição",
+    historyEditions.size === ebooks.rows.length &&
+      ebooks.rows.every((row) => historyEditions.has(Number(row.edition))),
+    { rewards, ebooks: ebooks.rows },
+  );
+  check("histórico guarda a mentoria ganha antes", rewards.some((row) => row.prize === "mentoria"), rewards);
 
   await denied("membro não escreve prêmio direto", leo, "insert into public.spins (user_id, prize, spun_on) values ($1, 'mentoria', public.today_br() + 1)", [leo]);
   await denied("membro não lê a tabela de giros", leo, "select * from public.spins");

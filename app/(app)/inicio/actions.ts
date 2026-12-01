@@ -186,7 +186,7 @@ export async function spinWheel(): Promise<SpinResult | null> {
 
   const result = data as SpinResult;
   // O link só viaja junto com o prêmio que acabou de sair.
-  return result.prize ? { ...result, link: rewardLink(result.prize) } : result;
+  return result.prize ? { ...result, link: rewardLink(result.prize, result.edition) } : result;
 }
 
 // O refill passa pelo mesmo caminho da primeira tela: sem isso, o deck pararia de

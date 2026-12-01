@@ -72,7 +72,7 @@ async function RewardsCard({ profile }: { profile: Profile }) {
 
   const labels: Record<RewardRow["prize"], { label: string; action: string }> = {
     super_like: { label: "Super likes da roleta", action: "" },
-    ebook: { label: "E-book de estudo bíblico", action: "Baixar" },
+    ebook: { label: "Estudo bíblico", action: "Baixar" },
     mentoria: { label: "Mentoria de relacionamento", action: "Falar no WhatsApp" },
   };
 
@@ -101,16 +101,21 @@ async function RewardsCard({ profile }: { profile: Profile }) {
       {rewards.length > 0 && (
         <ul className="mt-4 space-y-2 text-left">
           {rewards.map((reward) => {
-            const link = rewardLink(reward.prize);
+            const link = rewardLink(reward.prize, reward.edition);
             const copy = labels[reward.prize];
 
             return (
+              // Uma linha por edição: quem ganhou três e-books diferentes precisa dos três
+              // links, e a mesma edição repetida continua sendo uma linha só.
               <li
-                key={reward.prize}
+                key={`${reward.prize}-${reward.edition ?? 0}`}
                 className="flex items-center justify-between gap-3 rounded-2xl bg-raised px-4 py-3"
               >
                 <span className="min-w-0 text-sm">
-                  <span className="block truncate font-semibold">{copy.label}</span>
+                  <span className="block truncate font-semibold">
+                    {copy.label}
+                    {reward.edition ? ` nº ${reward.edition}` : ""}
+                  </span>
                   <span className="text-xs text-muted">
                     {reward.total > 1 ? `${reward.total}x` : "Ganho na roleta"}
                   </span>

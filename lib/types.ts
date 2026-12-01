@@ -30,6 +30,8 @@ export type CheckInResult = {
 export type SpinResult = {
   status: "ok" | "already";
   prize?: SpinPrize;
+  // Qual das 5 edições do e-book saiu. Só vem quando o prêmio é e-book.
+  edition?: number | null;
   can_spin: boolean;
   bonus_super_likes: number;
   // Preenchido no servidor a partir do .env, e só para o prêmio que acabou de sair: o link
@@ -37,7 +39,12 @@ export type SpinResult = {
   link?: string;
 };
 
-export type RewardRow = { prize: SpinPrize; won_at: string; total: number };
+export type RewardRow = {
+  prize: SpinPrize;
+  edition: number | null;
+  won_at: string;
+  total: number;
+};
 
 // O histórico já com o link de cada prêmio resolvido.
 export type Reward = RewardRow & { link?: string };
