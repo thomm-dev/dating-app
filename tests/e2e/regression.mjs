@@ -206,6 +206,25 @@ check("login tem o gradiente animado", (await admin.locator("main > .animate-bra
 await admin.getByLabel("Senha").fill("nova-senha-admin");
 await admin.getByRole("button", { name: "Entrar" }).click();
 await admin.waitForURL("**/admin");
+
+// O login leva ao painel de métricas. Os números saem das funções de agregação do banco,
+// então esta tela quebra sem a migration — e quebrar em silêncio, mostrando o aviso de
+// erro, é exatamente o que ninguém perceberia.
+await admin.getByText("Cadastros", { exact: true }).first().waitFor();
+check(
+  "o painel carrega os números em vez do aviso de erro",
+  (await admin.getByText("Não deu para carregar os números.").count()) === 0,
+);
+const signupsShown = await admin.locator("main p.text-5xl, main p.text-6xl").first().innerText();
+check("o painel conta os cadastros", Number(signupsShown.replace(/\D/g, "")) >= 1, signupsShown);
+check(
+  "todo gráfico traz a tabela ao lado",
+  (await admin.getByText("Ver os números").count()) >= 4,
+);
+await shot(admin, "04-admin-metricas");
+
+await admin.getByRole("link", { name: "Usuários" }).click();
+await admin.waitForURL("**/admin/usuarios");
 await admin.getByText("João Pedro").waitFor();
 await shot(admin, "04-admin");
 
@@ -237,7 +256,7 @@ await admin.getByRole("dialog").waitFor();
 const firstLink = await admin.getByLabel("Link do convite").inputValue();
 await admin.getByRole("button", { name: "Fechar" }).click();
 await admin.getByRole("link", { name: /Aprovados/ }).click();
-await admin.waitForURL("**/admin?status=aprovados");
+await admin.waitForURL("**/admin/usuarios?status=aprovados");
 await admin.getByRole("listitem").filter({ hasText: "Nova Tentativa" }).getByRole("button", { name: "Gerar novo link" }).click();
 await admin.getByRole("dialog").waitFor();
 const secondLink = await admin.getByLabel("Link do convite").inputValue();
@@ -614,7 +633,7 @@ const forged = await fetch(`${APP}/api/webhooks/abacatepay?webhookSecret=errado`
 check("webhook sem segredo é recusado", forged.status === 401, forged.status);
 
 // ---- Pro liberado pelo admin
-await admin.goto(`${APP}/admin?status=ativos`);
+await admin.goto(`${APP}/admin/usuarios?status=ativos`);
 const joaoRow = admin.getByRole("listitem").filter({ hasText: "João Pedro" });
 await joaoRow.getByRole("button", { name: "Liberar Pro" }).click();
 await joaoRow.getByRole("button", { name: "Tirar Pro" }).waitFor();

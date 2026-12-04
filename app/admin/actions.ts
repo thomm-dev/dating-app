@@ -24,7 +24,7 @@ export async function resendInvite(id: string): Promise<AdminResult> {
   const invite = await issueInvite(parsed.data);
   if (!invite) return FAILED;
 
-  revalidatePath("/admin");
+  revalidatePath("/admin/usuarios");
   return { ok: true, inviteUrl: invite.url };
 }
 
@@ -84,7 +84,7 @@ export async function setBlocked(entryId: string, blocked: boolean): Promise<Adm
     }
   }
 
-  revalidatePath("/admin");
+  revalidatePath("/admin/usuarios");
   return { ok: true };
 }
 
@@ -120,6 +120,6 @@ export async function setPro(userId: string, isPro: boolean): Promise<AdminResul
     return FAILED;
   }
 
-  revalidatePath("/admin");
+  revalidatePath("/admin/usuarios");
   return { ok: true };
 }

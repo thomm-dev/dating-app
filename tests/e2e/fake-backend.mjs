@@ -125,6 +125,9 @@ function lit(value) {
 
 const SCALAR_FUNCTIONS = [
   "grant_pro_days",
+  // Devolve um jsonb só, e não um conjunto de linhas: sem estar aqui, o painel receberia
+  // o objeto embrulhado num array e não acharia nenhum número.
+  "admin_metrics",
   "record_swipe",
   "swipe_quota",
   "check_in",

@@ -68,6 +68,38 @@
   }
 }
 
+/* Paleta dos gráficos do painel.
+   Fora do @theme de propósito: estas cores não viram classe do Tailwind — quem as usa é
+   o `style` dos gráficos, em JavaScript. Dentro de `@theme inline`, uma variável que
+   nenhuma classe referencia é descartada na hora de gerar o CSS, e a barra sai sem cor
+   nenhuma. Foi o que aconteceu.
+
+   São cores de leitura, não de marca: foram escolhidas para que alguém com daltonismo
+   separe uma série da outra sobre o fundo --color-surface (#171213), com contraste de
+   pelo menos 3:1. Trocar por gosto quebra o gráfico para quem mais depende dele.
+
+   --viz-men e --viz-women são identidade, e valem no painel inteiro: azul é homem em
+   todo gráfico. --viz-none é cinza porque "não informado" é ausência, não categoria. */
+:root {
+  --viz-men: #338ced;
+  --viz-women: #e76624;
+  --viz-none: #776a67;
+
+  /* Escala de uma cor só, do claro ao escuro, para o funil — as etapas têm ordem, e um
+     matiz diferente em cada uma diria que são categorias independentes. O passo 5 já
+     está no limite do contraste contra o fundo: não há passo 6. */
+  --viz-step-1: #b6d5f8;
+  --viz-step-2: #84b9f3;
+  --viz-step-3: #519ced;
+  --viz-step-4: #2370cd;
+  --viz-step-5: #1757ac;
+
+  /* Grade e eixo: um passo acima do fundo, fio de 1px. Mais forte que isto compete com
+     os dados. */
+  --viz-grid: #2a2122;
+  --viz-axis: #3d3233;
+}
+
 html {
   background: var(--color-ink);
   color-scheme: dark;

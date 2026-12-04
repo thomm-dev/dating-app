@@ -84,6 +84,35 @@ No Dev mode, o cartão `4242 4242 4242 4242` é aprovado. Teste com ele antes de
 
 O cancelamento no AbacatePay é imediato e irreversível, e a tela do Pro avisa isso antes de confirmar. Para demonstrações, o admin libera o Pro sem cobrança na aba Ativos.
 
+## Painel
+
+Três telas, com a navegação no topo de todas:
+
+- **`/admin` — Métricas.** Cadastros, perfis completos, quem abriu o app e quando, divisão
+  por gênero, faixa de idade, região e estado, e o funil por origem de tráfego. Os números
+  saem das funções `admin_metrics`, `admin_daily`, `admin_sources` e `admin_logins`
+  (migration 0019), que só a chave de serviço executa — a agregação acontece no banco para
+  nenhum dado pessoal da base inteira precisar passar pelo servidor do app.
+- **`/admin/usuarios` — Lista.** Aprovados, ativos e bloqueados, como antes.
+- **`/admin/anuncios` — Anúncios.**
+
+Cada gráfico traz "Ver os números", que abre a mesma informação em tabela: no celular não
+existe passar o mouse, e sem a tabela o valor de uma barra pequena não teria como ser lido.
+
+As cores dos gráficos ficam em `app/globals.css`, fora do `@theme`, com o porquê de cada
+uma. Elas foram escolhidas para serem separáveis por quem tem daltonismo sobre o fundo
+escuro do app — não são cores de marca e não devem ser trocadas por gosto.
+
+### O que o painel ainda não mostra
+
+Gasto, impressões e cliques dos anúncios. O token em `META_CAPI_ACCESS_TOKEN` é um System
+User da Conversions API e só tem o escopo `read_ads_dataset_quality`: ele **escreve** evento
+de conversão e não lê nada da conta de anúncio (`/me/adaccounts` responde
+`(#200) Missing Permissions`). Para trazer esses números é preciso um segundo token, com
+`ads_read` e acesso à conta de anúncio, e aí a Marketing API dá gasto, alcance, CTR, CPC,
+CPM e custo por lead, com quebra por campanha, criativo, estado, idade e gênero. A Meta só
+devolve agregado: quem é quem continua vindo daqui, pelo `lead_id` e pela `utm_source`.
+
 ## Anúncios
 
 O admin cadastra em `/admin/anuncios`: imagem, título, mini descrição e link. Curtir o card,

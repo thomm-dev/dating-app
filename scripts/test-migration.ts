@@ -989,6 +989,7 @@ async function run() {
   await testEvents();
   await testLimits();
   await testDailyLogin();
+  await testAdminMetrics();
 
   // Assinaturas
   await db.query("insert into public.subscriptions (user_id, checkout_id) values ($1, 'bill_1')", [ids.ana]);
@@ -1110,6 +1111,128 @@ async function testPrepaidPro() {
   await db.query("reset role");
   await db.query("select set_config('request.jwt.claims', null, false)");
   await db.query("update public.profiles set is_pro = false, pro_until = null");
+}
+
+// Painel admin: o histórico de acesso e as agregações da tela. O que importa aqui é que
+// nada disso seja alcançável pelo cliente — as funções leem a base inteira — e que o
+// check-in de verdade deixe rastro, porque é ele que alimenta a série de ativos.
+async function testAdminMetrics() {
+  const admin = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => {
+    await db.exec("set role service_role");
+    try {
+      return (await db.query<T>(sql, params)).rows;
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+
+  // O cliente não chega a nenhuma delas.
+  for (const [label, sql] of [
+    ["admin_metrics", "select public.admin_metrics()"],
+    ["admin_daily", "select * from public.admin_daily(7)"],
+    ["admin_sources", "select * from public.admin_sources()"],
+    ["admin_logins", "select * from public.admin_logins(10)"],
+  ] as const) {
+    await denied(`membro não chama ${label}`, ids.ana, sql);
+    await denied(`anon não chama ${label}`, null, sql);
+  }
+  await denied("membro não lê o histórico de acesso", ids.ana, "select * from public.logins");
+  await denied("anon não lê o histórico de acesso", null, "select * from public.logins");
+  await denied("membro não inventa acesso", ids.ana, "insert into public.logins (user_id, day) values ($1, public.today_br())", [ids.ana]);
+
+  // O check-in registra o dia. Sem isto não há série de ativos nenhuma.
+  await db.query("delete from public.logins where user_id = $1", [ids.ana]);
+  await as(ids.ana, "select public.check_in()");
+  await as(ids.ana, "select public.check_in()");
+  const logged = await admin<{ n: number }>(
+    "select count(*)::int as n from public.logins where user_id = $1 and day = public.today_br()",
+    [ids.ana],
+  );
+  check("check-in deixa um acesso por dia, não um por abertura", logged[0].n === 1, logged);
+
+  // Região sai da UF, e UF desconhecida não inventa região.
+  const regions = await admin<{ sp: string; ba: string; zz: string | null }>(
+    "select public.region_of('SP') as sp, public.region_of('BA') as ba, public.region_of('ZZ') as zz",
+  );
+  check(
+    "região sai da UF",
+    regions[0].sp === "Sudeste" && regions[0].ba === "Nordeste" && regions[0].zz === null,
+    regions,
+  );
+
+  // O Pro vencido não entra na conta, mesmo com o booleano ligado: é o número que o
+  // painel mostra em destaque, e inflá-lo é pior do que não mostrá-lo.
+  await db.query(
+    "update public.profiles set is_pro = true, pro_until = now() - interval '1 day' where id = $1",
+    [ids.carlos],
+  );
+  const expired = await admin<{ r: { totals: { pro: number } } }>("select public.admin_metrics() as r");
+  check("Pro vencido não conta no painel", expired[0].r.totals.pro === 0, expired[0].r.totals);
+  await db.query("update public.profiles set is_pro = false, pro_until = null where id = $1", [ids.carlos]);
+
+  // A série cobre todos os dias do intervalo, inclusive os de zero.
+  const daily = await admin<{ day: Date; actives: number }>("select * from public.admin_daily(7)");
+  check("a série diária traz o intervalo inteiro, com os dias vazios", daily.length === 7, daily.length);
+  check("o último dia da série é hoje e tem o acesso de agora", daily[6].actives >= 1, daily[6]);
+
+  // Faixa de idade, estado e estágio do cadastro: os três cortes da tela.
+  const metrics = await admin<{
+    r: {
+      totals: { signups: number; onboarded: number; incomplete: number };
+      stages: { pwa: number; navegador: number; abandonado: number };
+      bands: { band: string; total: number }[];
+      states: { uf: string; total: number }[];
+    };
+  }>("select public.admin_metrics() as r");
+  const { totals, stages, bands, states } = metrics[0].r;
+  check(
+    "cadastro completo e incompleto somam o total",
+    totals.onboarded + totals.incomplete === totals.signups,
+    totals,
+  );
+  check(
+    "os três estágios somam o total de cadastros",
+    stages.pwa + stages.navegador + stages.abandonado === totals.signups,
+    stages,
+  );
+  check("as sete faixas de idade sempre aparecem", bands.length === 7, bands.map((b) => b.band));
+  check(
+    "a soma das faixas é o total de cadastros",
+    bands.reduce((sum, b) => sum + b.total, 0) === totals.signups,
+    bands,
+  );
+  check("o corte por estado vem do maior para o menor", states.every((s, i) => i === 0 || states[i - 1].total >= s.total), states);
+
+  // Origem: o lead da /lp e o cadastro da landing caem na mesma linha quando a utm é a
+  // mesma. Era o ponto da função — dois relatórios separados não respondem nada.
+  await db.query(
+    `insert into public.lp_leads (lead_id, name, age, attribution)
+     values ('01122026-1200-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', 'Dani', 25, '{"utm_source":"insta_reels"}'::jsonb),
+            -- Sem utm: quem chegou pelo link direto, que é a maioria fora de campanha.
+            ('01122026-1201-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeef', 'Edu', 30, '{}'::jsonb)`,
+  );
+  await db.query(
+    `update public.waitlist set attribution = '{"utm_source":"insta_reels"}'::jsonb where email = 'fulana@example.com'`,
+  );
+  const sources = await admin<{ source: string; leads: number; signups: number }>(
+    "select * from public.admin_sources()",
+  );
+  const reels = sources.find((row) => row.source === "insta_reels");
+  check("origem junta lead da /lp e cadastro na mesma linha", reels?.leads === 1 && reels?.signups === 1, sources);
+  const direct = sources.find((row) => row.source === "direto");
+  check("quem não tem utm cai em 'direto'", direct?.leads === 1, sources);
+  await db.query("delete from public.lp_leads where name in ('Dani', 'Edu')");
+  await db.query("update public.waitlist set attribution = '{}'::jsonb where email = 'fulana@example.com'");
+
+  // Quem nunca abriu o app fica no fim da lista, e não de fora dela.
+  const access = await admin<{ name: string; last_at: Date | null }>("select * from public.admin_logins(50)");
+  check("a lista de acesso traz todo mundo", access.length >= 3, access.length);
+  const firstNever = access.findIndex((row) => row.last_at === null);
+  check(
+    "quem nunca abriu o app vai para o fim, sem sair da lista",
+    firstNever === -1 || access.slice(firstNever).every((row) => row.last_at === null),
+    access.map((row) => [row.name, row.last_at]),
+  );
 }
 
 run().catch((error) => {

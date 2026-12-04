@@ -1,11 +1,10 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { Suspense } from "react";
-import { BackButton } from "@/components/back-button";
 import { requireAdmin } from "@/lib/dal";
 import { signPaths } from "@/lib/media";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Ad } from "@/lib/types";
+import { AdminHeader } from "../admin-header";
 import { AdForm } from "./ad-form";
 import { AdList, type AdEntry } from "./ad-list";
 
@@ -74,17 +73,12 @@ function AdsSkeleton() {
 
 export default function AdsPage() {
   return (
-    <main className="pt-safe pb-safe mx-auto flex min-h-dvh w-full max-w-md flex-col px-5">
-      <header className="flex items-center gap-3 py-5">
-        <BackButton fallback="/admin" />
-        <h1 className="flex-1 font-display text-3xl font-semibold">Anúncios</h1>
-      </header>
+    <main className="pb-safe mx-auto flex min-h-dvh w-full max-w-md flex-col px-5">
+      <AdminHeader current="/admin/anuncios" />
 
-      <p className="mb-4 text-sm leading-relaxed text-muted">
-        Os anúncios entram entre os cards do deck. Quem assina o Pro não recebe nenhum.{" "}
-        <Link href="/admin" className="underline underline-offset-2">
-          Voltar ao painel
-        </Link>
+      <h1 className="font-display text-3xl font-semibold">Anúncios</h1>
+      <p className="mt-2 mb-4 text-sm leading-relaxed text-muted">
+        Os anúncios entram entre os cards do deck. Quem assina o Pro não recebe nenhum.
       </p>
 
       <Suspense fallback={<AdsSkeleton />}>
