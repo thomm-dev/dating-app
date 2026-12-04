@@ -1214,11 +1214,18 @@ async function testAdminMetrics() {
   await db.query(
     `update public.waitlist set attribution = '{"utm_source":"insta_reels"}'::jsonb where email = 'fulana@example.com'`,
   );
-  const sources = await admin<{ source: string; leads: number; signups: number }>(
-    "select * from public.admin_sources()",
-  );
+  const sources = await admin<{
+    source: string;
+    leads: number;
+    forms: number;
+    signups: number;
+  }>("select * from public.admin_sources()");
   const reels = sources.find((row) => row.source === "insta_reels");
-  check("origem junta lead da /lp e cadastro na mesma linha", reels?.leads === 1 && reels?.signups === 1, sources);
+  check("origem junta lead da /lp e formulário na mesma linha", reels?.leads === 1 && reels?.forms === 1, sources);
+  // Formulário preenchido não é conta criada: a linha da lista de espera do teste nunca
+  // virou usuário, e contar as duas coisas como "cadastro" fazia o painel mostrar dois
+  // números diferentes para a mesma palavra.
+  check("formulário sem conta não conta como cadastro", reels?.signups === 0, sources);
   const direct = sources.find((row) => row.source === "direto");
   check("quem não tem utm cai em 'direto'", direct?.leads === 1, sources);
   await db.query("delete from public.lp_leads where name in ('Dani', 'Edu')");

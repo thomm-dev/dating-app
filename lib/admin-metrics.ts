@@ -43,7 +43,11 @@ export type DailyRow = {
 
 export type SourceRow = {
   source: string;
+  /** Preencheu o formulário da /lp. */
   leads: number;
+  /** Preencheu o formulário da landing (linha na lista de espera). */
+  forms: number;
+  /** Desses, criou a conta. É este que se compara com o total de cadastros do topo. */
   signups: number;
   onboarded: number;
   pro: number;

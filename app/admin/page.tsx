@@ -343,7 +343,7 @@ function Dashboard({ data }: { data: AdminData }) {
 
       <Card
         title="Origem"
-        hint="A utm_source que veio na URL do anúncio, como ela chegou. O lead da /lp e o cadastro da landing entram na mesma linha quando a origem é a mesma."
+        hint="A utm_source que veio na URL do anúncio, como ela chegou. Cada coluna é uma etapa diferente, e nenhuma repete o nome de outra. Atenção ao ler: “direto” não é um canal — é todo mundo que chegou sem parâmetro de campanha na URL, inclusive quem veio de um anúncio e perdeu a origem no caminho."
       >
         {sources.length === 0 ? (
           <Empty>Nenhuma origem registrada ainda.</Empty>
@@ -353,13 +353,15 @@ function Dashboard({ data }: { data: AdminData }) {
             columns={[
               { key: "source", label: "Origem" },
               { key: "leads", label: "Leads /lp", numeric: true },
-              { key: "signups", label: "Cadastros", numeric: true },
+              { key: "forms", label: "Formulário", numeric: true },
+              { key: "signups", label: "Conta criada", numeric: true },
               { key: "onboarded", label: "Perfil completo", numeric: true },
               { key: "pro", label: "Pro", numeric: true },
             ]}
             rows={sources.map((row) => [
               row.source,
               count(row.leads),
+              count(row.forms),
               count(row.signups),
               count(row.onboarded),
               count(row.pro),
