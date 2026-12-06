@@ -1,8 +1,9 @@
 "use client";
 
-import { ExternalLink, Play } from "lucide-react";
-import { useState } from "react";
-import { videoEmbeds, videoSourceLabel, youtubeEmbedUrl } from "@/lib/video";
+import { ExternalLink, Play, Volume2, VolumeX } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { videoEmbeds, videoSourceLabel } from "@/lib/video";
+import { YouTubeStage } from "./youtube-stage";
 
 export type FeedVideo = {
   id: string;
@@ -14,19 +15,52 @@ export type FeedVideo = {
   thumbnailUrl: string | null;
 };
 
+// Quantos cards vizinhos ficam com player montado. Um para cada lado: o de cima e o de
+// baixo já carregados fazem a troca ser instantânea, e mais que isso são iframes brigando
+// por banda no celular.
+const PRELOAD = 1;
+
 /**
  * O feed de vídeos curtos.
  *
- * Um card por tela, com encaixe no rolar: é o gesto que todo mundo já conhece. O que não dá
- * para imitar é o vídeo tocando sozinho em qualquer plataforma — só o YouTube tem player que
- * aceita iframe. TikTok, Instagram e Kwai abrem no app deles, e o card diz isso antes do
- * toque, para ninguém esperar o vídeo começar aqui.
- *
- * Um player por vez, e montado só no toque: cinco iframes na mesma tela brigariam por banda
- * e deixariam o rolar travado no celular.
+ * Um card por tela, com encaixe no rolar. O vídeo do YouTube começa sozinho, mudo, quando o
+ * card chega na tela — é o único que tem player comandável por código. TikTok, Instagram e
+ * Kwai não expõem nada parecido: o card deles mostra a capa e abre no app de origem, e diz
+ * isso antes do toque, para ninguém ficar esperando um vídeo que não vai começar.
  */
 export function VideoFeed({ videos }: { videos: FeedVideo[] }) {
-  const [playing, setPlaying] = useState<string | null>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [muted, setMuted] = useState(true);
+  // Quando o script do YouTube não carrega (rede ruim, bloqueador), o card volta a ser
+  // capa com botão: melhor um toque a mais do que um retângulo preto.
+  const [fallback, setFallback] = useState<Record<string, boolean>>({});
+  const [tapped, setTapped] = useState<string | null>(null);
+
+  const markUnavailable = useCallback((id: string) => {
+    setFallback((current) => (current[id] ? current : { ...current, [id]: true }));
+  }, []);
+
+  // Qual card está na tela. Observer, e não cálculo no evento de scroll: o scroll dispara
+  // dezenas de vezes por segundo e isso no celular trava o encaixe.
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const index = Number((entry.target as HTMLElement).dataset.index);
+          if (!Number.isNaN(index)) setActiveIndex(index);
+        }
+      },
+      { root: list, threshold: 0.6 },
+    );
+
+    for (const item of list.children) observer.observe(item);
+    return () => observer.disconnect();
+  }, [videos]);
 
   if (videos.length === 0) {
     return (
@@ -39,22 +73,28 @@ export function VideoFeed({ videos }: { videos: FeedVideo[] }) {
   }
 
   return (
-    <ul className="min-h-0 flex-1 snap-y snap-mandatory overflow-y-auto overscroll-contain">
-      {videos.map((video) => {
+    <ul
+      ref={listRef}
+      className="min-h-0 flex-1 snap-y snap-mandatory overflow-y-auto overscroll-contain"
+    >
+      {videos.map((video, index) => {
         const embeds = videoEmbeds(video.source);
         const source = videoSourceLabel(video.source);
-        const isPlaying = playing === video.id;
+        const near = Math.abs(index - activeIndex) <= PRELOAD;
+        // Toca sozinho quando é do YouTube, está na tela e o player está disponível. O
+        // toque na capa é só o caminho de volta, para quando não está.
+        const plays = embeds && !fallback[video.id] && (near || tapped === video.id);
+        const active = index === activeIndex;
 
         return (
-          <li key={video.id} className="h-full snap-start px-4 py-2">
+          <li key={video.id} data-index={index} className="h-full snap-start px-4 py-2">
             <article className="relative size-full overflow-hidden rounded-[2rem] bg-surface">
-              {isPlaying ? (
-                <iframe
-                  src={youtubeEmbedUrl(video.externalId)}
-                  title={video.title ?? `Vídeo no ${source}`}
-                  allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-                  allowFullScreen
-                  className="size-full border-0"
+              {plays ? (
+                <YouTubeStage
+                  videoId={video.externalId}
+                  active={active || tapped === video.id}
+                  muted={muted}
+                  onUnavailable={() => markUnavailable(video.id)}
                 />
               ) : (
                 <>
@@ -68,20 +108,10 @@ export function VideoFeed({ videos }: { videos: FeedVideo[] }) {
                     <span className="absolute inset-0 bg-raised" aria-hidden />
                   )}
 
-                  {/* O degradê é o que mantém o texto legível sobre qualquer capa. */}
-                  <span
-                    aria-hidden
-                    className="absolute inset-x-0 bottom-0 h-2/3 bg-linear-to-t from-ink via-ink/70 to-transparent"
-                  />
-
-                  <span className="absolute top-4 left-4 rounded-full bg-ink/70 px-3 py-1 text-xs font-semibold text-cream backdrop-blur-sm">
-                    {source}
-                  </span>
-
                   {embeds ? (
                     <button
                       type="button"
-                      onClick={() => setPlaying(video.id)}
+                      onClick={() => setTapped(video.id)}
                       aria-label={`Assistir ${video.title ?? "o vídeo"}`}
                       className="absolute inset-0 flex items-center justify-center"
                     >
@@ -102,20 +132,44 @@ export function VideoFeed({ videos }: { videos: FeedVideo[] }) {
                       </span>
                     </a>
                   )}
-
-                  <div className="absolute inset-x-0 bottom-0 p-5">
-                    {video.title && (
-                      <h2 className="line-clamp-3 font-display text-xl leading-snug font-semibold">
-                        {video.title}
-                      </h2>
-                    )}
-                    {video.author && <p className="mt-1 text-sm text-muted">{video.author}</p>}
-                    <p className="mt-2 text-xs text-muted">
-                      {embeds ? "Toque para assistir aqui" : `Abre no ${source}`}
-                    </p>
-                  </div>
                 </>
               )}
+
+              {/* A nossa casca fica nas bordas: o miolo do card continua sendo do player,
+                  que é o que o termo da API exige. */}
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 bg-linear-to-t from-ink/90 to-transparent"
+              />
+
+              <span className="pointer-events-none absolute top-4 left-4 rounded-full bg-ink/70 px-3 py-1 text-xs font-semibold text-cream backdrop-blur-sm">
+                {source}
+              </span>
+
+              {plays && (
+                <button
+                  type="button"
+                  onClick={() => setMuted((current) => !current)}
+                  aria-label={muted ? "Ligar o som" : "Desligar o som"}
+                  className="absolute top-4 right-4 flex size-10 items-center justify-center rounded-full bg-ink/70 text-cream backdrop-blur-sm transition active:scale-95"
+                >
+                  {muted ? (
+                    <VolumeX className="size-4" aria-hidden />
+                  ) : (
+                    <Volume2 className="size-4" aria-hidden />
+                  )}
+                </button>
+              )}
+
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 p-5">
+                {video.title && (
+                  <h2 className="line-clamp-2 font-display text-xl leading-snug font-semibold">
+                    {video.title}
+                  </h2>
+                )}
+                {video.author && <p className="mt-1 text-sm text-muted">{video.author}</p>}
+                {!embeds && <p className="mt-2 text-xs text-muted">Abre no {source}</p>}
+              </div>
             </article>
           </li>
         );

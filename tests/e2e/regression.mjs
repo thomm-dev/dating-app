@@ -1667,11 +1667,16 @@ for (const { context } of Object.values(members)) await context.close();
   check("a aba abre pela navegação de baixo", watcher.url().endsWith("/videos"));
   check("os dois vídeos aparecem no feed", (await watcher.getByRole("article").count()) === 2);
 
-  // O YouTube toca aqui dentro; o resto abre fora. É a diferença que o card promete antes
-  // do toque, para ninguém ficar esperando o vídeo começar na tela errada.
+  // O YouTube toca aqui dentro; o resto abre fora. A promessa do card tem de ser a mesma
+  // nas duas pontas, para ninguém ficar esperando um vídeo que vai abrir em outro app.
+  //
+  // Sem conferir o player em si: o script do YouTube não carrega no teste (nada aqui sai
+  // da máquina), e o card cai para a capa com botão — que é justamente o caminho de volta
+  // que o feed tem de ter quando a rede falha.
   check(
-    "o card do YouTube promete tocar na hora",
-    (await watcher.getByText("Toque para assistir aqui").count()) === 1,
+    "o card do YouTube não manda sair do app",
+    (await watcher.getByText("YouTube").count()) === 1 &&
+      (await watcher.getByText("Abre no YouTube").count()) === 0,
   );
   check("o card do Kwai avisa que abre fora", (await watcher.getByText("Abre no Kwai").count()) === 1);
   await shot(watcher, "51-videos");

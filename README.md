@@ -154,6 +154,16 @@ Quem cadastra é a equipe, em `/admin/videos`. Ninguém posta de dentro do app: 
 uma aba de vídeo em app de relacionamento vira o canal de divulgação de quem descobrir
 primeiro.
 
+**No YouTube o vídeo começa sozinho**, mudo, quando o card chega na tela, e o botão de som
+liga o áudio — é a IFrame Player API, que deixa dar play e pause por código, mais um
+IntersectionObserver dizendo qual card está na tela. O card de cima e o de baixo ficam com o
+player montado para a troca ser instantânea. A barra de controles sai por parâmetro oficial
+(`controls=0`); o que o termo da API não permite é cobrir ou alterar o player, então a nossa
+casca fica nas bordas e o miolo do card continua sendo dele.
+
+O feed é feito para **Shorts verticais**: o player é esticado até cobrir o card, como a capa.
+Um vídeo horizontal cadastrado aqui aparece bem ampliado, mostrando só o meio da imagem.
+
 Só o **YouTube** toca dentro do app — é o único cujo player aceita iframe e tem API. TikTok,
 Instagram e Kwai viram card que abre no app deles, e o card diz isso antes do toque. Não é
 escolha de gosto:
