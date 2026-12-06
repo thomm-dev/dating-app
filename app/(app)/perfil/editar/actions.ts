@@ -83,7 +83,6 @@ const schema = z.object({
   skinColor: z.preprocess(emptyToNull, z.enum(SKIN_VALUES).nullable()),
   prefGenders: z.array(z.enum(["male", "female"])),
   prefChurches: z.array(z.enum(CHURCH_VALUES)),
-  prefSkinColors: z.array(z.enum(SKIN_VALUES)),
   whatsapp: z.string(),
   videoPath: z.string().min(1).nullable(),
   photoPaths: z.array(z.string().min(1)).max(MAX_PHOTOS, `Escolha até ${MAX_PHOTOS} fotos.`),
@@ -127,7 +126,6 @@ export async function saveProfile(_: FormState, formData: FormData): Promise<For
     skinColor: formData.get("skin_color"),
     prefGenders: formData.getAll("pref_genders"),
     prefChurches: formData.getAll("pref_churches"),
-    prefSkinColors: formData.getAll("pref_skin_colors"),
     whatsapp: formData.get("whatsapp"),
     videoPath: formData.get("video_path"),
     photoPaths: formData.getAll("photo_paths"),
@@ -138,7 +136,7 @@ export async function saveProfile(_: FormState, formData: FormData): Promise<For
   }
 
   const { name, nickname, bio, gender, birthDate, state, city, neighborhood, hobbies } = parsed.data;
-  const { heightCm, church, skinColor, prefGenders, prefChurches, prefSkinColors } = parsed.data;
+  const { heightCm, church, skinColor, prefGenders, prefChurches } = parsed.data;
   const { churchRole, children, education } = parsed.data;
   const { videoPath, photoPaths } = parsed.data;
 
@@ -182,7 +180,6 @@ export async function saveProfile(_: FormState, formData: FormData): Promise<For
       skin_color: skinColor,
       pref_genders: prefGenders,
       pref_churches: prefChurches,
-      pref_skin_colors: prefSkinColors,
       video_path: videoPath,
       photo_paths: photoPaths,
     })

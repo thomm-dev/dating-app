@@ -115,7 +115,7 @@ async function testCompatibility() {
   const deckOf = async (uid: string) =>
     (await as<{ id: string }>(uid, "select id from public.discover_profiles()")).map(({ id }) => id);
   const clearPrefs = () =>
-    db.query("update public.profiles set pref_genders = '{}', pref_churches = '{}', pref_skin_colors = '{}'");
+    db.query("update public.profiles set pref_genders = '{}', pref_churches = '{}'");
 
   // Aqui o assunto são os filtros, não a repetição: o deck esconde quem a Ana já swipou,
   // então os swipes dela saem de cena e voltam no fim, porque o chat depende do match.
@@ -140,12 +140,22 @@ async function testCompatibility() {
   const churchFirst = await deckOf(ids.ana);
   check("mesma igreja vem primeiro", churchFirst[0] === ids.carlos, churchFirst);
 
-  // Cor da pele
-  await db.query("update public.profiles set skin_color = 'parda' where id = $1", [ids.bruno]);
-  await as(ids.ana, "update public.profiles set pref_skin_colors = array['parda'] where id = $1", [ids.ana]);
-  const bySkin = await deckOf(ids.ana);
-  check("preferência de cor filtra e deixa de fora quem não informou", bySkin.length === 1 && bySkin[0] === ids.bruno, bySkin);
+  // Cor da pele: a preferência saiu na 0026. Escolher a cor de quem aparece é peneirar
+  // gente por raça, e o app não oferece esse botão — nem pela tela, nem por fora dela.
   await clearPrefs();
+  await db.query("update public.profiles set skin_color = 'parda' where id = $1", [ids.bruno]);
+  const semFiltro = await deckOf(ids.ana);
+  check(
+    "cor da pele não tira ninguém do deck",
+    semFiltro.includes(ids.bruno) && semFiltro.includes(ids.carlos),
+    semFiltro,
+  );
+  await denied(
+    "não existe mais preferência de cor da pele",
+    ids.ana,
+    "update public.profiles set pref_skin_colors = array['parda'] where id = $1",
+    [ids.ana],
+  );
   const publicDeck = await as(ids.ana, "select * from public.discover_profiles()");
   check("descoberta não entrega a cor da pele", publicDeck.length > 0 && !("skin_color" in publicDeck[0]), publicDeck[0]);
   check("descoberta entrega altura e igreja", "height_cm" in publicDeck[0] && "church" in publicDeck[0], publicDeck[0]);

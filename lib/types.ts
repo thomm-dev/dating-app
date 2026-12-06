@@ -91,7 +91,6 @@ export type Profile = {
   education: string | null;
   pref_genders: string[];
   pref_churches: string[];
-  pref_skin_colors: string[];
   onboarded_at: string | null;
   app_installed_at: string | null;
   // Receber a mensagem do dia. Antes da migration 0024 vem undefined: a tela trata como

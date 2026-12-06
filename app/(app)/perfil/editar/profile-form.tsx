@@ -42,7 +42,6 @@ type ProfileValues = {
   skinColor: string;
   prefGenders: string[];
   prefChurches: string[];
-  prefSkinColors: string[];
   whatsapp: string;
 };
 
@@ -448,14 +447,6 @@ export function ProfileForm({
           options={CHURCHES}
           value={values.prefChurches}
           onChange={(selected) => update("prefChurches", selected)}
-        />
-        <ChoiceChips
-          name="pref_skin_colors"
-          label="Cor da pele que você quer ver"
-          hint="Sem marcar nada, aparecem todas."
-          options={SKIN_COLORS}
-          value={values.prefSkinColors}
-          onChange={(selected) => update("prefSkinColors", selected)}
         />
       </section>
 

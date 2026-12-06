@@ -216,9 +216,11 @@ Bairro, cidade, estado e até 3 gostos (`{ "emoji": "🏖", "hobbie": "Praia" }`
 
 Perfis criados antes da migration `0004` ficam sem esses dados até serem editados. `npm run seed:bots` atualiza os bots que já existem. Em `seed:demo`, rode com `--remove` e depois de novo.
 
-Altura, igreja e cor da pele são opcionais. A igreja aparece no card, e quem é da mesma igreja vem primeiro no deck. A cor da pele nunca sai das RPCs: ela só decide em quais filtros a pessoa entra. As opções ficam em `lib/config.ts`.
+Altura, igreja e cor da pele são opcionais. A igreja aparece no card, e quem é da mesma igreja vem primeiro no deck. A cor da pele nunca sai das RPCs. As opções ficam em `lib/config.ts`.
 
-Em `/perfil/editar`, a pessoa escolhe quem quer ver por sexo, igreja e cor da pele. Lista vazia significa sem filtro, e em sexo mantém o padrão: o sexo oposto. A regra de sexo vale nos dois sentidos (`can_pair`): duas pessoas só se veem se cada uma quiser ver o sexo da outra. Quem não informou igreja ou cor fica de fora de quem filtrou por elas.
+Em `/perfil/editar`, a pessoa escolhe quem quer ver por sexo e igreja. Lista vazia significa sem filtro, e em sexo mantém o padrão: o sexo oposto. A regra de sexo vale nos dois sentidos (`can_pair`): duas pessoas só se veem se cada uma quiser ver o sexo da outra. Quem não informou igreja fica de fora de quem filtrou por ela.
+
+**Não existe filtro por cor da pele** (migration `0026`). Escolher a cor de quem aparece é peneirar gente por raça, e o app não oferece esse botão. A coluna da preferência foi apagada, não escondida. Com ela, foi embora o único uso que a `skin_color` do perfil tinha — hoje ela é coletada e não decide nada.
 
 ## Chat e notificações
 

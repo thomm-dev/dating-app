@@ -1138,15 +1138,18 @@ await sql(`update profiles set is_pro = false where id='${userId}'`);
   await sql(`delete from swipes where swiper_id = '${userId}'`);
   await user.goto(`${APP}/perfil/editar`);
   await user.getByRole("group", { name: "Igreja que você quer ver" }).getByRole("button", { name: "Católica" }).click();
-  await user.getByRole("group", { name: "Cor da pele que você quer ver" }).getByRole("button", { name: "Parda" }).click();
   await user.getByRole("heading", { name: "Quem você quer ver" }).scrollIntoViewIfNeeded();
   await shot(user, "43-preferencias");
   await user.getByRole("button", { name: "Salvar" }).click();
   await user.waitForURL(/\/perfil\/[0-9a-f-]{36}$/);
-  const prefs = (await sql(`select pref_churches, pref_skin_colors from profiles where id='${userId}'`))[0];
-  check("preferências são salvas", prefs.pref_churches.join() === "catolica" && prefs.pref_skin_colors.join() === "parda", prefs);
+  const prefs = (await sql(`select pref_churches from profiles where id='${userId}'`))[0];
+  check("preferências são salvas", prefs.pref_churches.join() === "catolica", prefs);
 
-  await sql(`update profiles set skin_color = 'parda' where nickname = 'Aninha'`);
+  // A tela não oferece filtro de cor da pele, e a coluna nem existe mais (0026).
+  const colunas = await sql(
+    "select column_name from information_schema.columns where table_name = 'profiles' and column_name = 'pref_skin_colors'",
+  );
+  check("não há mais preferência de cor da pele", colunas.length === 0, colunas);
   await user.goto(`${APP}/inicio`);
   await user.getByRole("article").waitFor();
   check("deck mostra só quem combina", (await user.getByRole("article").getAttribute("aria-label")).startsWith("Aninha"));
@@ -1187,7 +1190,7 @@ await sql(`update profiles set is_pro = false where id='${userId}'`);
     on conflict (swiper_id, target_id) do update set action = 'like'`);
   await sql(`delete from push_subscriptions where endpoint like '%/__push/aninha'`);
 
-  await sql(`update profiles set pref_churches = '{}', pref_skin_colors = '{}' where id='${userId}'`);
+  await sql(`update profiles set pref_churches = '{}' where id='${userId}'`);
 }
 
 // ---- anúncios

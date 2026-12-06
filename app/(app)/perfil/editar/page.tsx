@@ -76,7 +76,6 @@ async function Content() {
             skinColor: profile.skin_color ?? "",
             prefGenders: profile.pref_genders ?? [],
             prefChurches: profile.pref_churches ?? [],
-            prefSkinColors: profile.pref_skin_colors ?? [],
             whatsapp: contact ? displayPhone(contact.whatsapp) : "",
           }}
           initialVideo={toItem(profile.video_path)}
