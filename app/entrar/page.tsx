@@ -23,6 +23,13 @@ async function Gate({ searchParams }: { searchParams: PageProps<"/entrar">["sear
   if (params.erro === "bloqueado") {
     return <FormMessage message="Essa conta foi bloqueada. Fale com a nossa equipe." />;
   }
+  // Vem do cadastro: o e-mail digitado lá já tinha conta, e criar uma segunda com o mesmo
+  // e-mail não existe. Aqui a pessoa entra ou pede uma senha nova.
+  if (params.erro === "ja-tem-conta") {
+    return (
+      <FormMessage message="Esse e-mail já tem conta. Entre com a sua senha, ou peça uma nova em “Esqueci minha senha”." />
+    );
+  }
   return null;
 }
 
@@ -37,7 +44,7 @@ export default function LoginPage({ searchParams }: PageProps<"/entrar">) {
         </Link>
         <h1 className="mt-8 font-display text-3xl font-semibold">Que bom te ver</h1>
         <p className="mt-2 text-sm leading-relaxed text-cream">
-          Use o e-mail do seu cadastro e a senha que você criou no convite.
+          Use o e-mail do seu cadastro e a senha que você criou nele.
         </p>
 
         <div className="mt-6 space-y-4 rounded-3xl border border-line bg-surface/80 p-5">

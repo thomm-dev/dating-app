@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState, useState } from "react";
 import { Field, FormMessage, inputClass } from "@/components/field";
 import { SubmitButton } from "@/components/submit-button";
@@ -37,6 +38,15 @@ export function LoginForm() {
           className={inputClass}
         />
       </Field>
+
+      {/* Dentro do formulário, logo abaixo da senha: é onde a pessoa está olhando quando
+          percebe que não lembra dela. */}
+      <Link
+        href="/recuperar"
+        className="block text-sm text-muted underline underline-offset-4 transition hover:text-cream"
+      >
+        Esqueci minha senha
+      </Link>
 
       <FormMessage message={state.status === "error" ? state.message : undefined} />
       <SubmitButton>Entrar</SubmitButton>

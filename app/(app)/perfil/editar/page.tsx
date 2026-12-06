@@ -69,6 +69,10 @@ async function Content() {
             hobbies: profile.hobbies ?? [],
             heightCm: profile.height_cm ? String(profile.height_cm) : "",
             church: profile.church ?? "",
+            churchRole: profile.church_role ?? "",
+            // typeof, e não `?? ""`: zero filho é uma resposta, e cairia no vazio.
+            children: typeof profile.children === "number" ? String(profile.children) : "",
+            education: profile.education ?? "",
             skinColor: profile.skin_color ?? "",
             prefGenders: profile.pref_genders ?? [],
             prefChurches: profile.pref_churches ?? [],

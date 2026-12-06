@@ -1,4 +1,12 @@
 export type Gender = "male" | "female";
+export type ReportReason =
+  | "perfil_falso"
+  | "conteudo_improprio"
+  | "assedio"
+  | "golpe"
+  | "menor_de_idade"
+  | "fora_da_fe"
+  | "outro";
 export type WaitlistStatus = "pending" | "approved" | "rejected" | "activated";
 export type SwipeAction = "like" | "pass";
 export type SubscriptionStatus = "pending" | "active" | "cancelled";
@@ -75,6 +83,10 @@ export type Profile = {
   height_cm: number | null;
   skin_color: string | null;
   church: string | null;
+  church_role: string | null;
+  // NULL = não informou, 0 = não tem filhos.
+  children: number | null;
+  education: string | null;
   pref_genders: string[];
   pref_churches: string[];
   pref_skin_colors: string[];
@@ -126,6 +138,10 @@ export type PublicProfile = {
   hobbies: Hobby[];
   height_cm: number | null;
   church: string | null;
+  // A get_public_profile devolve; o deck, não: o card já tem informação demais.
+  church_role?: string | null;
+  children?: number | null;
+  education?: string | null;
   // Só a discover_profiles devolve: a get_public_profile não precisa, e inventar a coluna
   // lá só para igualar o tipo faria a tela de perfil carregar dado que ninguém usa.
   super_liked_me?: boolean;
@@ -294,6 +310,33 @@ export type EventPerson = {
   id: string;
   nickname: string;
   photo_path: string | null;
+};
+
+// O que a RPC admin_reports devolve: a fila de denúncias com os dois nomes resolvidos.
+export type ReportRow = {
+  id: string;
+  reason: ReportReason;
+  details: string | null;
+  created_at: string;
+  resolved_at: string | null;
+  reporter_id: string;
+  reporter_name: string;
+  target_id: string;
+  target_name: string;
+  target_blocked: boolean;
+  target_reports: number;
+};
+
+// O que a RPC admin_bugs devolve.
+export type BugRow = {
+  id: string;
+  message: string;
+  path: string | null;
+  user_agent: string | null;
+  created_at: string;
+  resolved_at: string | null;
+  user_id: string | null;
+  user_name: string | null;
 };
 
 export type FormState = {

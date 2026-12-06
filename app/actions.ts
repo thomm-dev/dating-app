@@ -15,7 +15,6 @@ import { siteOrigin } from "@/lib/site";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import type { FormState } from "@/lib/types";
-import { groupUrlForAge } from "@/lib/whatsapp";
 
 const schema = z.object({
   name: z.string().trim().min(2, "Conte pra gente o seu nome.").max(80, "Nome muito longo."),
@@ -57,51 +56,28 @@ function readAttribution(formData: FormData) {
   }
 }
 
-// Não fala mais em espera nem em aprovação: o convite já saiu. O que a pessoa precisa
-// fazer agora é abrir o e-mail, e é isso que a mensagem tem que dizer.
-const SUCCESS_MESSAGE =
-  "Enviamos um link para o seu e-mail. Abra para criar a sua senha e montar o seu perfil.";
+// O cadastro não passa mais pelo e-mail: a senha é criada na tela seguinte, na hora. O
+// que a mensagem precisa dizer é só o que vem agora.
+const SUCCESS_MESSAGE = "Falta só criar a sua senha.";
 
-// Sem o link: é a resposta do honeypot. O convite do grupo não é prêmio de robô.
+// Sem o link da senha: é a resposta do honeypot. O caminho para dentro do app não é
+// prêmio de robô.
 const SUCCESS: FormState = { status: "ok", message: SUCCESS_MESSAGE };
 
-// O grupo é lido no servidor e devolvido só no sucesso, de propósito. Em `NEXT_PUBLIC_` o
-// convite iria no bundle, e link de grupo do WhatsApp é um segredo fraco: quem tem o link
-// entra. Assim ele só sai depois do cadastro passar pela validação e pelo honeypot.
-//
-// Sem grupo, `redirectTo` vem vazio e a pessoa só vê a confirmação: a landing continua
-// funcionando igual, e o convite para criar a conta vai por e-mail de todo jeito.
-function successWithGroup(redirectTo: string | undefined): FormState {
-  return { status: "ok", message: SUCCESS_MESSAGE, redirectTo };
-}
-
 /**
- * O grupo certo para quem está se cadastrando — quando dá para saber qual é.
+ * Cadastro feito: manda a pessoa criar a senha.
  *
- * São dois, um por faixa de idade, e a idade não é pedida neste formulário: ela foi
- * escolhida na /lp e está na linha do lead que o navegador carregou até aqui. Quem chegou
- * direto nesta página nunca teve lead, e aí não sai link nenhum — pôr alguém no grupo da
- * faixa errada é pior do que não dar o convite, e ninguém desfaz isso depois que a pessoa
- * já entrou.
+ * `redirectTo` é uma página nossa (`/convite/<token>`), e o token continua saindo também
+ * por e-mail — não como verificação, que deixou de existir, mas como segunda chance para
+ * quem fechar a aba no meio. O que acabou é a obrigação de abrir a caixa de entrada para
+ * conseguir entrar: era aí que a maior parte das pessoas se perdia, e e-mail digitado
+ * errado virava cadastro morto.
+ *
+ * O link do grupo do WhatsApp saiu daqui e foi para a tela da senha: o primeiro passo
+ * agora é terminar a conta, e o grupo fica logo abaixo, para quem veio pela /lp.
  */
-async function groupForLead(admin: ReturnType<typeof createAdminClient>, leadId: string | null) {
-  if (!leadId) return undefined;
-
-  const { data, error } = await admin
-    .from("lp_leads")
-    .select("age")
-    .eq("lead_id", leadId)
-    .maybeSingle();
-
-  // Falha de leitura não derruba o cadastro: o que se perde é o link do grupo.
-  if (error) {
-    console.error("joinWaitlist lp_leads", error);
-    return undefined;
-  }
-
-  // `data` vazio é normal: o id vem do `localStorage`, que pode guardar um lead de uma
-  // limpeza de tabela atrás ou de outro ambiente.
-  return groupUrlForAge(data?.age);
+function successWithPassword(url: string): FormState {
+  return { status: "ok", message: SUCCESS_MESSAGE, redirectTo: url };
 }
 
 export async function joinWaitlist(_: FormState, formData: FormData): Promise<FormState> {
@@ -150,31 +126,52 @@ export async function joinWaitlist(_: FormState, formData: FormData): Promise<Fo
   }
 
   const entry = inserted ?? (await findExisting(admin, parsed.data.email));
-  const group = await groupForLead(admin, leadId);
-
-  // Sem a linha não há para quem emitir convite, mas o cadastro em si não falhou: responde
-  // como sucesso para não revelar nada e deixa o rastro no log.
-  if (!entry) {
-    console.error("joinWaitlist: linha não encontrada para", parsed.data.email);
-    return successWithGroup(group);
-  }
-
-  // Aqui mora a mudança: o convite sai na hora, sem passar por aprovação humana.
-  // Quem já é `activated` não recebe convite novo — teria um caminho para criar uma
-  // segunda conta com o mesmo e-mail. Recebe um e-mail dizendo para entrar.
-  if (entry.status === "activated") {
-    sendAlreadyRegisteredEmail(parsed.data.email, await siteOrigin());
-  } else {
-    await issueInvite(entry.id);
-  }
 
   // Conversions API: o mesmo lead que o pixel do navegador manda, saindo daqui também.
   // Fora do caminho da resposta — a Meta fora do ar não pode segurar um cadastro.
   after(() => reportLead(formData, parsed.data, phone));
 
-  // A resposta na tela é a mesma nos três casos — cadastro novo, repetido e já ativado.
-  // O formulário não pode virar uma forma de descobrir quais e-mails existem.
-  return successWithGroup(group);
+  // Sem a linha não há para quem emitir convite, mas o cadastro em si não falhou: responde
+  // como sucesso e deixa o rastro no log.
+  if (!entry) {
+    console.error("joinWaitlist: linha não encontrada para", parsed.data.email);
+    return SUCCESS;
+  }
+
+  // Quem já tem conta não ganha um caminho para criar uma segunda com o mesmo e-mail: vai
+  // para o login, com o aviso de que o cadastro já existe.
+  //
+  // Antes isto era só um e-mail, e a tela respondia igual nos dois casos para não contar
+  // quais endereços têm conta. Com a senha criada na hora essa igualdade acabou: o caminho
+  // de quem é novo é abrir a tela de senha, e não há como fazer isso e, ao mesmo tempo,
+  // não deixar ver a diferença. Então diz na cara — mandar quem já tem conta para uma tela
+  // de convite vencido seria o tipo de silêncio que faz a pessoa achar que perdeu o acesso.
+  if (entry.status === "activated") {
+    sendAlreadyRegisteredEmail(parsed.data.email, await siteOrigin());
+    return {
+      status: "ok",
+      message: "Esse e-mail já tem conta.",
+      redirectTo: "/entrar?erro=ja-tem-conta",
+    };
+  }
+
+  // Cadastro recusado pela equipe não volta a valer por causa de um formulário novo: sem
+  // convite e sem e-mail, com a mesma resposta de sempre na tela.
+  if (entry.status === "rejected") return SUCCESS;
+
+  const invite = await issueInvite(entry.id);
+
+  // Sem token não há tela de senha para abrir, e o e-mail do convite também não saiu: o
+  // jeito é a pessoa mandar de novo, e o log diz por quê.
+  if (!invite) {
+    console.error("joinWaitlist: convite não emitido para", entry.id);
+    return {
+      status: "error",
+      message: "Não deu para abrir o seu cadastro agora. Tente de novo em instantes.",
+    };
+  }
+
+  return successWithPassword(invite.url);
 }
 
 /**

@@ -13,7 +13,7 @@ import { joinWaitlist } from "./actions";
 
 const initialState: FormState = { status: "idle" };
 
-// Tempo entre a confirmação aparecer e o navegador sair para o grupo.
+// Tempo entre a confirmação aparecer e o navegador sair para a tela seguinte.
 const REDIRECT_DELAY_MS = 2500;
 
 export function WaitlistForm() {
@@ -52,36 +52,42 @@ export function WaitlistForm() {
     trackLead(eventId.current);
   }, [state.status]);
 
-  const group = state.status === "ok" ? state.redirectTo : undefined;
+  // Para onde o servidor manda ir. Quem acabou de se cadastrar vai criar a senha; quem já
+  // tinha conta vai para o login. O destino é sempre uma página nossa — o grupo do
+  // WhatsApp agora fica na tela da senha.
+  const next = state.status === "ok" ? state.redirectTo : undefined;
+  const goingToLogin = next?.startsWith("/entrar") === true;
 
   useEffect(() => {
-    if (!group) return;
+    if (!next) return;
     // A espera não é enfeite: o `fbq('track','Lead')` acabou de sair e uma navegação
     // imediata cancelaria a requisição dele. Sem o evento, a campanha otimiza no escuro.
     // Também dá tempo da pessoa ler a confirmação antes da tela trocar.
-    const timer = setTimeout(() => window.location.assign(group), REDIRECT_DELAY_MS);
+    const timer = setTimeout(() => window.location.assign(next), REDIRECT_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [group]);
+  }, [next]);
 
   if (state.status === "ok") {
     return (
       <div className="text-center" role="status">
         <CheckCircle2 className="mx-auto size-9 text-coral" aria-hidden />
         <p className="mt-3 font-display text-xl font-semibold text-ink">
-          Recebemos o seu cadastro
+          {goingToLogin ? "Você já tem conta" : "Recebemos o seu cadastro"}
         </p>
         <p className="mt-2 text-sm leading-relaxed text-ink/70">{state.message}</p>
 
-        {group ? (
+        {next ? (
           <>
-            <p className="mt-5 text-sm text-ink/60">Levando você para o grupo no WhatsApp…</p>
+            <p className="mt-5 text-sm text-ink/60">
+              {goingToLogin ? "Levando você para o login…" : "Abrindo a tela da sua senha…"}
+            </p>
             {/* O link de verdade, e não só o temporizador: se a navegação automática for
-                bloqueada ou a pessoa não quiser esperar, ela ainda chega no grupo. */}
+                bloqueada ou a pessoa não quiser esperar, ela ainda chega lá. */}
             <a
-              href={group}
+              href={next}
               className="mt-3 inline-flex h-13 w-full items-center justify-center rounded-full bg-coral px-6 font-semibold text-ink transition active:scale-[0.98] hover:bg-coral-deep hover:text-cream"
             >
-              Entrar no grupo agora
+              {goingToLogin ? "Ir para o login" : "Criar minha senha agora"}
             </a>
           </>
         ) : null}

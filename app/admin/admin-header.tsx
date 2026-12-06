@@ -4,17 +4,17 @@ import { signOut } from "@/app/entrar/actions";
 import { Wordmark } from "@/components/wordmark";
 import { enterApp } from "./actions";
 
-// O painel passou a ter três telas, então a navegação virou uma peça só: antes cada
-// página desenhava o próprio cabeçalho e os botões já tinham tamanhos diferentes entre
-// elas.
+// O painel tem quatro telas, então a navegação é uma peça só: antes cada página desenhava
+// o próprio cabeçalho e os botões já tinham tamanhos diferentes entre elas.
 //
 // No celular o cabeçalho quebra em duas linhas — marca e ações em cima, abas embaixo,
-// deslizando na horizontal — porque três abas mais dois botões não cabem em 360px sem
+// deslizando na horizontal — porque quatro abas mais dois botões não cabem em 360px sem
 // virar um texto de 10px.
 
 const TABS = [
   { href: "/admin", label: "Métricas" },
   { href: "/admin/usuarios", label: "Usuários" },
+  { href: "/admin/denuncias", label: "Denúncias" },
   { href: "/admin/anuncios", label: "Anúncios" },
 ];
 

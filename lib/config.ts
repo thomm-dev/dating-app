@@ -77,6 +77,28 @@ export const CHURCHES = [
   { value: "outra", label: "Outra" },
 ];
 
+// Começa no ensino médio completo: o app é só para maiores de 18, e as faixas abaixo
+// disso seriam opções que quase ninguém marcaria. A coluna do banco aceita só estes
+// valores — trocar um `value` exige atualizar quem já escolheu.
+export const EDUCATION_LEVELS = [
+  { value: "medio_completo", label: "Ensino Médio Completo" },
+  { value: "superior_cursando", label: "Ensino Superior Cursando" },
+  { value: "superior_incompleto", label: "Ensino Superior Incompleto" },
+  { value: "superior_completo", label: "Ensino Superior Completo" },
+];
+
+export function educationLabel(value: string | null) {
+  return EDUCATION_LEVELS.find((level) => level.value === value)?.label ?? null;
+}
+
+// "Baterista", "líder de jovens", "obreiro". Texto livre porque uma lista fechada erraria
+// em metade das igrejas do app.
+export const MAX_CHURCH_ROLE = 40;
+
+// Teto de filhos declarados. O banco repete o limite: o POST da action é alcançável sem
+// passar pela tela.
+export const MAX_CHILDREN = 20;
+
 // Categorias do IBGE. A coluna do banco aceita só estes valores.
 export const SKIN_COLORS = [
   { value: "branca", label: "Branca" },
@@ -89,6 +111,26 @@ export const SKIN_COLORS = [
 export function churchLabel(value: string | null) {
   return CHURCHES.find((church) => church.value === value)?.label ?? null;
 }
+
+// Motivos de denúncia. A ordem é a da tela, e vai do mais comum ao menos: "outro" fica no
+// fim porque, oferecido antes, vira a opção de quem não quer ler a lista. Os valores são
+// os do enum `public.report_reason`.
+export const REPORT_REASONS = [
+  { value: "perfil_falso", label: "Perfil falso ou roubado" },
+  { value: "conteudo_improprio", label: "Fotos ou textos impróprios" },
+  { value: "assedio", label: "Assédio ou desrespeito" },
+  { value: "golpe", label: "Tentativa de golpe ou propaganda" },
+  { value: "menor_de_idade", label: "Parece ser menor de 18 anos" },
+  { value: "fora_da_fe", label: "Não é um perfil cristão" },
+  { value: "outro", label: "Outro motivo" },
+];
+
+export function reportReasonLabel(value: string) {
+  return REPORT_REASONS.find((reason) => reason.value === value)?.label ?? value;
+}
+
+export const MAX_REPORT_DETAILS = 1000;
+export const MAX_BUG_MESSAGE = 2000;
 
 // De quanto em quanto tempo o app aberto procura uma versão nova.
 export const UPDATE_CHECK_MS = 5 * 60 * 1000;

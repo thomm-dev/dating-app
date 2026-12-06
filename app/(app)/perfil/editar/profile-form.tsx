@@ -10,6 +10,8 @@ import { SubmitButton } from "@/components/submit-button";
 import {
   BRAZIL_STATES,
   CHURCHES,
+  EDUCATION_LEVELS,
+  MAX_CHURCH_ROLE,
   MAX_HEIGHT_CM,
   MAX_PHOTOS,
   MAX_VIDEO_SECONDS,
@@ -34,6 +36,9 @@ type ProfileValues = {
   hobbies: Hobby[];
   heightCm: string;
   church: string;
+  churchRole: string;
+  children: string;
+  education: string;
   skinColor: string;
   prefGenders: string[];
   prefChurches: string[];
@@ -48,6 +53,18 @@ const MAX_BIO = 500;
 const GENDERS: { value: Gender; label: string }[] = [
   { value: "female", label: "Mulher" },
   { value: "male", label: "Homem" },
+];
+
+// Um controle só para "tem filhos?" e "quantos?": são a mesma informação, e dois campos
+// deixariam escolher o par impossível (não tenho filhos, tenho três). O 5 cobre de cinco
+// para cima — passar disso é raro e não muda nada para quem está lendo o perfil.
+const CHILDREN_OPTIONS = [
+  { value: "0", label: "Não tenho filhos" },
+  { value: "1", label: "1 filho" },
+  { value: "2", label: "2 filhos" },
+  { value: "3", label: "3 filhos" },
+  { value: "4", label: "4 filhos" },
+  { value: "5", label: "5 ou mais" },
 ];
 
 const PREFERRED_GENDERS = [
@@ -339,6 +356,52 @@ export function ProfileForm({
             </select>
           </Field>
         </div>
+
+        <Field
+          label="O que você faz na igreja"
+          hint="Aparece no seu perfil. Ex.: baterista, líder de jovens, obreiro."
+        >
+          <input
+            name="church_role"
+            maxLength={MAX_CHURCH_ROLE}
+            placeholder="Baterista"
+            value={values.churchRole}
+            onChange={(event) => update("churchRole", event.target.value)}
+            className={inputClass}
+          />
+        </Field>
+
+        <Field label="Escolaridade">
+          <select
+            name="education"
+            value={values.education}
+            onChange={(event) => update("education", event.target.value)}
+            className={`${inputClass} scheme-dark`}
+          >
+            <option value="">Prefiro não dizer</option>
+            {EDUCATION_LEVELS.map(({ value, label }) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </Field>
+
+        <Field label="Filhos">
+          <select
+            name="children"
+            value={values.children}
+            onChange={(event) => update("children", event.target.value)}
+            className={`${inputClass} scheme-dark`}
+          >
+            <option value="">Prefiro não dizer</option>
+            {CHILDREN_OPTIONS.map(({ value, label }) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </Field>
 
         <Field
           label="Cor da pele"

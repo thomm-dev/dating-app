@@ -157,25 +157,29 @@ check("telefone inválido mostra erro", (await lp.locator('form [role="alert"]')
 check("erro mantém o nome digitado", (await lp.getByLabel("Nome").inputValue()) === "João Pedro");
 check("erro mantém o aceite", await lp.getByRole("checkbox").isChecked());
 
-// O sucesso leva a pessoa para o grupo. Interceptado: o teste não abre o WhatsApp de
-// verdade, só confirma que o navegador foi mandado para lá.
-await lp.route("https://chat.whatsapp.com/**", (route) =>
-  route.fulfill({ status: 200, contentType: "text/html", body: "<h1>grupo</h1>" }),
-);
-
+// O sucesso não passa mais pelo e-mail: leva direto à tela de criar a senha. O e-mail do
+// convite continua saindo, mas como segunda chance — ninguém precisa dele para entrar.
 await lp.getByLabel("WhatsApp").fill("11912345678");
 await lp.locator('form button[type="submit"]').click();
 await lp.getByText("Recebemos o seu cadastro").waitFor();
 await shot(lp, "02-lp-sucesso");
-// O cadastro não pergunta idade: o grupo sai da idade do lead da /lp que o navegador
+check(
+  "o sucesso já oferece criar a senha",
+  (await lp.getByRole("link", { name: "Criar minha senha agora" }).getAttribute("href"))?.includes(
+    "/convite/",
+  ),
+);
+await lp.waitForURL(/\/convite\//, { timeout: 15000 });
+check("sucesso leva direto para a tela da senha", lp.url().includes("/convite/"));
+// O grupo saiu do caminho do cadastro e passou a ficar embaixo do formulário da senha: a
+// conta vem primeiro. A faixa continua saindo da idade do lead da /lp que o navegador
 // trouxe guardado — 27 anos, lá em cima — e não de uma variável única.
 check(
-  "o cadastro reaproveita a faixa de idade do lead da ponte",
-  (await lp.getByRole("link", { name: "Entrar no grupo agora" }).getAttribute("href")) ===
-    "https://chat.whatsapp.com/E2E-GRUPO-JOVEM",
+  "a tela da senha oferece o grupo da faixa do lead",
+  (await lp
+    .getByRole("link", { name: "Entrar também no grupo do WhatsApp" })
+    .getAttribute("href")) === "https://chat.whatsapp.com/E2E-GRUPO-JOVEM",
 );
-await lp.waitForURL(/chat\.whatsapp\.com/, { timeout: 15000 });
-check("sucesso redireciona para o grupo", lp.url().includes("chat.whatsapp.com"));
 // Sem aprovação humana: o cadastro já sai aprovado e com convite emitido na hora.
 const signedUp = await sql(`select status, invite_token_hash, approved_at from waitlist where email='${EMAIL}'`);
 check("cadastro já sai aprovado, sem passar por admin", signedUp[0]?.status === "approved", signedUp);
@@ -268,7 +272,7 @@ check("novo link é outro", firstLink !== secondLink);
   await page.goto(firstLink);
   await page.getByText("Esse convite não vale mais").waitFor();
   await page.goto(secondLink);
-  await page.getByText("Você foi aprovado, Nova").waitFor();
+  await page.getByText("Falta só a sua senha, Nova").waitFor();
   check("link antigo morre quando sai um novo", true);
   await context.close();
 }
@@ -283,7 +287,7 @@ await user.getByText("Esse convite não vale mais").waitFor();
 check("convite inválido é recusado", true);
 
 await user.goto(inviteUrl);
-await user.getByText("Você foi aprovado, João").waitFor();
+await user.getByText("Falta só a sua senha, João").waitFor();
 await shot(user, "06-convite");
 await user.getByLabel("Crie uma senha").fill(PASSWORD).catch(async () => {
   await user.locator('input[name="password"]').fill(PASSWORD);
@@ -950,6 +954,18 @@ const likerLinks = user.locator('main a[href^="/perfil/"]:visible');
 // No free a lista fica fechada, mas o número aparece: é o que faz a assinatura valer.
 await user.getByText(new RegExp(`Mais ${likesReceived} pessoas? curti`)).waitFor();
 check("free não vê quem deu like comum", (await likerLinks.count()) === 0);
+
+// Cada pessoa escondida tem o seu lugar na grade, coberto. O borrão é cobertura, e não a
+// foto desfocada: nada de nome ou foto de verdade chega ao aparelho de quem não assina —
+// desfoque de CSS se desfaz no inspetor. Por isso o teste cobra que o tile não leve a
+// perfil nenhum.
+const lockedTiles = user.locator('main ul[aria-hidden] > li:visible');
+check(
+  "cada curtida escondida tem o seu lugar coberto",
+  (await lockedTiles.count()) === Math.min(likesReceived, 6),
+  { tiles: await lockedTiles.count(), likesReceived },
+);
+check("o borrão não leva a perfil nenhum", (await lockedTiles.locator("a").count()) === 0);
 await shot(user, "35-quem-curtiu");
 
 // Super like fura o paywall: é por ele que o free sabe que foi curtido.
@@ -1445,6 +1461,198 @@ for (const { context } of Object.values(members)) await context.close();
   await site.waitForLoadState("networkidle");
   await shot(site, "26-lp-desktop");
   await desktop.close();
+}
+
+// ---- campos novos, denúncia e relato de problema
+//
+// Fica no fim porque a denúncia tira o perfil denunciado do deck de quem denunciou: no
+// meio do arquivo isso mudaria o deck debaixo dos testes seguintes.
+{
+  const context = await browser.newContext(mobile);
+  const page = await context.newPage();
+  watch(page, "perfil-extra");
+
+  await page.goto(`${APP}/entrar`);
+  await page.getByLabel("E-mail").fill(EMAIL);
+  await page.getByLabel("Senha").fill(PASSWORD);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await page.waitForURL("**/inicio");
+
+  // Atividade na igreja, escolaridade e filhos
+  await page.goto(`${APP}/perfil/editar`);
+  await page.getByLabel("O que você faz na igreja").fill("Baterista");
+  await page.getByLabel("Escolaridade").selectOption("superior_completo");
+  await page.getByLabel("Filhos").selectOption("2");
+  // Pelo rótulo: a tela de edição tem dois formulários, e o outro é o de sair.
+  await page.getByRole("button", { name: "Salvar" }).click();
+  await page.waitForURL(/\/perfil\//);
+
+  await page.getByText("Detalhes").waitFor();
+  await shot(page, "27-perfil-detalhes");
+  for (const [label, text] of [
+    ["a atividade na igreja", "Baterista"],
+    ["a escolaridade", "Ensino Superior Completo"],
+    ["os filhos", "2 filhos"],
+  ]) {
+    check(`o perfil mostra ${label}`, (await page.getByText(text).count()) > 0);
+  }
+  const saved = await sql(`select church_role, children, education from profiles where id='${userId}'`);
+  check(
+    "os três campos novos ficam salvos",
+    saved[0]?.church_role === "Baterista" && saved[0]?.children === 2 && saved[0]?.education === "superior_completo",
+    saved,
+  );
+
+  // Denúncia de perfil
+  const target = (await sql("select id from profiles where gender='female' and onboarded_at is not null limit 1"))[0].id;
+  await page.goto(`${APP}/perfil/${target}`);
+  await page.getByRole("button", { name: /Denunciar/ }).click();
+  await page.getByRole("dialog").waitFor();
+  await shot(page, "28-denuncia");
+  await page.getByText("Perfil falso ou roubado").click();
+  await page.locator('textarea[name="details"]').fill("As fotos são de outra pessoa");
+  await page.getByRole("button", { name: "Enviar denúncia" }).click();
+  await page.getByText("Recebemos a sua denúncia").waitFor();
+  const reported = await sql(`select reason, details from profile_reports where target_id='${target}'`);
+  check(
+    "a denúncia chega ao banco com motivo e relato",
+    reported[0]?.reason === "perfil_falso" && reported[0]?.details === "As fotos são de outra pessoa",
+    reported,
+  );
+  // A mesma denúncia não entra duas vezes, e para quem denunciou o efeito é o mesmo da
+  // primeira: a tela confirma em vez de recusar.
+  await page.goto(`${APP}/perfil/${target}`);
+  await page.getByRole("button", { name: /Denunciar/ }).click();
+  await page.getByText("Perfil falso ou roubado").click();
+  await page.getByRole("button", { name: "Enviar denúncia" }).click();
+  await page.getByText("Recebemos a sua denúncia").waitFor();
+  const again = await sql(`select count(*)::int as n from profile_reports where target_id='${target}'`);
+  check("denunciar de novo confirma sem duplicar a linha", again[0]?.n === 1, again);
+
+  // Configurações e relato de problema
+  await page.goto(`${APP}/perfil/configuracoes`);
+  await page.getByText("Achou um problema?").waitFor();
+  await shot(page, "29-configuracoes");
+  await page.locator('textarea[name="message"]').fill("A foto não sobe no iPhone");
+  await page.getByRole("button", { name: "Enviar relato" }).click();
+  await page.getByText("Recebemos o seu relato").waitFor();
+  const bug = await sql(`select message from bug_reports where user_id='${userId}'`);
+  check("o relato de problema chega ao banco", bug[0]?.message === "A foto não sobe no iPhone", bug);
+  await context.close();
+
+  // As duas filas no painel
+  const queueContext = await browser.newContext(mobile);
+  const queue = await queueContext.newPage();
+  watch(queue, "painel-denuncias");
+  await queue.goto(`${APP}/entrar`);
+  await queue.getByLabel("E-mail").fill("admin@exemplo.com");
+  await queue.getByLabel("Senha").fill("nova-senha-admin");
+  await queue.getByRole("button", { name: "Entrar" }).click();
+  await queue.waitForURL("**/admin");
+
+  await queue.getByRole("link", { name: "Denúncias" }).click();
+  await queue.waitForURL("**/admin/denuncias");
+  await queue.getByText("As fotos são de outra pessoa").waitFor();
+  check("a denúncia aparece na fila do painel", true);
+  await shot(queue, "30-painel-denuncias");
+
+  await queue.getByRole("button", { name: "Marcar como resolvida" }).click();
+  await queue.getByRole("button", { name: "Voltar para a fila" }).waitFor();
+  const resolved = await sql(`select resolved_at from profile_reports where target_id='${target}'`);
+  check("o painel tira a denúncia da fila sem apagar", resolved[0]?.resolved_at !== null, resolved);
+
+  await queue.getByRole("link", { name: /Problemas/ }).click();
+  await queue.getByText("A foto não sobe no iPhone").waitFor();
+  check("o relato de problema aparece na outra fila", true);
+  await queueContext.close();
+}
+
+// ---- esqueci minha senha
+//
+// Fica no fim porque troca a senha do João de verdade: daqui para frente a antiga não
+// vale mais. É o par do cadastro sem e-mail — entrar não depende da caixa de entrada,
+// mas voltar depois de esquecer a senha depende, e esse é o único caminho que sobrou.
+{
+  const NEW_PASSWORD = "senha-nova-2";
+  const context = await browser.newContext(mobile);
+  const page = await context.newPage();
+  watch(page, "senha");
+
+  await page.goto(`${APP}/entrar`);
+  await page.getByRole("link", { name: "Esqueci minha senha" }).click();
+  await page.waitForURL("**/recuperar");
+  check("o login leva para a recuperação", page.url().endsWith("/recuperar"));
+
+  // Recarrega antes de digitar: nesta versão do Next a rota anterior fica montada em
+  // segundo plano, e o formulário do login teria um segundo campo de e-mail na página.
+  await page.goto(`${APP}/recuperar`);
+
+  // E-mail sem conta recebe a mesma resposta de quem tem: a tela não pode virar uma forma
+  // de descobrir quem está cadastrado.
+  await page.getByLabel("E-mail").fill(`ninguem.${stamp}@exemplo.com`);
+  await page.locator('form button[type="submit"]').click();
+  await page.getByText("Confira o seu e-mail").waitFor();
+  const noAccount = await (await fetch(`${BACKEND}/__recovery?email=ninguem.${stamp}@exemplo.com`)).json();
+  check("e-mail sem conta responde igual e não gera token", noAccount.token === null, noAccount);
+
+  await page.goto(`${APP}/recuperar`);
+  await page.getByLabel("E-mail").fill(EMAIL);
+  await page.locator('form button[type="submit"]').click();
+  await page.getByText("Confira o seu e-mail").waitFor();
+  await shot(page, "27-recuperar");
+
+  const { token } = await (await fetch(`${BACKEND}/__recovery?email=${EMAIL}`)).json();
+  check("a recuperação gera o token do link", typeof token === "string" && token.length > 0, token);
+
+  await page.goto(`${APP}/nova-senha`);
+  await page.getByText("Esse link está incompleto").waitFor();
+  check("sem token, a tela não mostra o formulário", true);
+
+  await page.goto(`${APP}/nova-senha?token=${token}`);
+  await page.locator('input[name="password"]').fill(NEW_PASSWORD);
+  await page.locator('input[name="confirm"]').fill("outra-senha-9");
+  await page.locator('form button[type="submit"]').click();
+  await page.locator('form [role="alert"]').waitFor();
+  check(
+    "senhas diferentes não passam",
+    (await page.locator('form [role="alert"]').innerText()).includes("não são iguais"),
+  );
+
+  await page.locator('input[name="password"]').fill(NEW_PASSWORD);
+  await page.locator('input[name="confirm"]').fill(NEW_PASSWORD);
+  await page.locator('form button[type="submit"]').click();
+  await page.waitForURL("**/inicio");
+  check("a senha nova já entra no app", page.url().endsWith("/inicio"));
+  await context.close();
+
+  // Um uso só: o link do e-mail não pode virar uma chave permanente.
+  const reuse = await browser.newContext(mobile);
+  const reusePage = await reuse.newPage();
+  await reusePage.goto(`${APP}/nova-senha?token=${token}`);
+  await reusePage.locator('input[name="password"]').fill("terceira-senha-3");
+  await reusePage.locator('input[name="confirm"]').fill("terceira-senha-3");
+  await reusePage.locator('form button[type="submit"]').click();
+  await reusePage.locator('form [role="alert"]').waitFor();
+  check(
+    "o link não vale duas vezes",
+    (await reusePage.locator('form [role="alert"]').innerText()).includes("não vale mais"),
+  );
+  await reuse.close();
+
+  const back = await browser.newContext(mobile);
+  const backPage = await back.newPage();
+  await backPage.goto(`${APP}/entrar`);
+  await backPage.getByLabel("E-mail").fill(EMAIL);
+  await backPage.getByLabel("Senha").fill(PASSWORD);
+  await backPage.getByRole("button", { name: "Entrar" }).click();
+  await backPage.getByText("E-mail ou senha incorretos.").waitFor();
+  check("a senha antiga deixa de valer", true);
+
+  await backPage.getByLabel("Senha").fill(NEW_PASSWORD);
+  await backPage.getByRole("button", { name: "Entrar" }).click();
+  await backPage.waitForURL("**/inicio");
+  check("a senha nova entra pelo login", backPage.url().endsWith("/inicio"));
+  await back.close();
 }
 
 await browser.close();

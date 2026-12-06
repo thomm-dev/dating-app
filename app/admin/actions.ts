@@ -123,3 +123,66 @@ export async function setPro(userId: string, isPro: boolean): Promise<AdminResul
   revalidatePath("/admin/usuarios");
   return { ok: true };
 }
+
+/**
+ * Bloqueia ou devolve o acesso a partir do id do perfil.
+ *
+ * O `setBlocked` acima parte da linha da lista de espera, que é o que a tela de usuários
+ * tem em mão. A fila de denúncias não tem essa linha: ela conhece a pessoa denunciada pelo
+ * id do perfil, e procurar a lista de espera a partir dele falharia justamente em quem
+ * entrou por outro caminho (o admin, as contas de demonstração).
+ */
+export async function blockProfile(userId: string, blocked: boolean): Promise<AdminResult> {
+  await requireAdmin();
+
+  const parsed = idSchema.safeParse(userId);
+  if (!parsed.success) return FAILED;
+
+  const { error } = await createAdminClient()
+    .from("profiles")
+    .update({ blocked_at: blocked ? new Date().toISOString() : null })
+    .eq("id", parsed.data);
+
+  if (error) {
+    console.error("blockProfile", error);
+    return FAILED;
+  }
+
+  revalidatePath("/admin/denuncias");
+  revalidatePath("/admin/usuarios");
+  return { ok: true };
+}
+
+// Tira da fila sem apagar: a denúncia continua no histórico de quem foi denunciado, que é
+// o número que decide o próximo caso.
+export async function resolveReport(id: string, resolved: boolean): Promise<AdminResult> {
+  return markResolved("profile_reports", id, resolved);
+}
+
+export async function resolveBug(id: string, resolved: boolean): Promise<AdminResult> {
+  return markResolved("bug_reports", id, resolved);
+}
+
+async function markResolved(
+  table: "profile_reports" | "bug_reports",
+  id: string,
+  resolved: boolean,
+): Promise<AdminResult> {
+  await requireAdmin();
+
+  const parsed = idSchema.safeParse(id);
+  if (!parsed.success) return FAILED;
+
+  const { error } = await createAdminClient()
+    .from(table)
+    .update({ resolved_at: resolved ? new Date().toISOString() : null })
+    .eq("id", parsed.data);
+
+  if (error) {
+    console.error(`markResolved ${table}`, error);
+    return FAILED;
+  }
+
+  revalidatePath("/admin/denuncias");
+  return { ok: true };
+}

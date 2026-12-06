@@ -29,7 +29,9 @@ export async function findActiveInvite(token: string) {
 
   const { data, error } = await createAdminClient()
     .from("waitlist")
-    .select("name, email")
+    // `lead_id` vem junto porque a tela da senha mostra o grupo do WhatsApp da faixa de
+    // idade da pessoa, e a idade só existe na linha do lead da /lp.
+    .select("name, email, lead_id")
     .eq("invite_token_hash", hashInviteToken(token))
     .eq("status", "approved")
     .gt("invite_expires_at", new Date().toISOString())
@@ -49,8 +51,10 @@ export async function findActiveInvite(token: string) {
  * hora, e o botão do admin, que reemite quando o e-mail não chegou. O hash anterior deixa
  * de valer nos dois casos.
  *
- * Nunca mexe em quem já está `activated`: essa pessoa tem conta e senha, e um convite novo
- * seria um caminho para criar uma segunda conta com o mesmo e-mail.
+ * Nunca mexe em quem já está `activated` nem em quem foi recusado: a primeira tem conta e
+ * senha, e um convite novo seria um caminho para criar uma segunda conta com o mesmo
+ * e-mail; a segunda foi tirada pela equipe, e reemitir devolveria o acesso sem ninguém
+ * decidir isso. Para devolver, o caminho é desbloquear no painel.
  */
 export async function issueInvite(entryId: string): Promise<{ url: string } | null> {
   const invite = createInvite();
@@ -64,7 +68,7 @@ export async function issueInvite(entryId: string): Promise<{ url: string } | nu
       approved_at: new Date().toISOString(),
     })
     .eq("id", entryId)
-    .neq("status", "activated")
+    .not("status", "in", "(activated,rejected)")
     .select("id, name, email")
     .maybeSingle();
 
@@ -86,7 +90,10 @@ export async function issueInvite(entryId: string): Promise<{ url: string } | nu
         title: "Falta só criar a sua senha",
         paragraphs: [
           `Seu cadastro no ${APP_NAME} foi recebido.`,
-          "Crie a sua senha e monte o seu perfil para começar.",
+          // O e-mail virou a segunda chance, e não o caminho: a tela da senha abre logo
+          // depois do cadastro. Quem está lendo isto é quem fechou a aba antes de
+          // terminar, e o texto fala com essa pessoa.
+          "Se você fechou a página antes de terminar, este link te leva de volta.",
         ],
         button: { label: "Criar minha senha", url },
       }),
@@ -98,8 +105,11 @@ export async function issueInvite(entryId: string): Promise<{ url: string } | nu
 
 /**
  * Quem já tem conta e se cadastra de novo não recebe convite — receberia um caminho para
- * criar uma segunda conta. Em vez de dizer isso na tela, que entregaria quais e-mails
- * existem, o aviso vai por e-mail: só quem tem a caixa de entrada descobre.
+ * criar uma segunda conta com o mesmo e-mail.
+ *
+ * A tela também avisa, desde que a senha passou a ser criada na hora. O e-mail continua
+ * porque é o único que chega a quem não está na frente da tela: se o cadastro repetido não
+ * foi a própria pessoa, é por aqui que ela sabe.
  */
 export function sendAlreadyRegisteredEmail(email: string, origin: string) {
   const url = `${origin}/entrar`;
@@ -112,7 +122,7 @@ export function sendAlreadyRegisteredEmail(email: string, origin: string) {
         title: "Você já tem conta",
         paragraphs: [
           `Recebemos um cadastro com este e-mail, mas ele já tem conta no ${APP_NAME}.`,
-          "Use a sua senha para entrar. Se esqueceu, fale com a gente.",
+          "Use a sua senha para entrar. Se não lembra dela, use o “Esqueci minha senha” na tela de login.",
         ],
         button: { label: "Entrar", url },
       }),

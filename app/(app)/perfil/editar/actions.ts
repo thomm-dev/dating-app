@@ -7,6 +7,9 @@ import { emojiKey, isSingleEmoji } from "@/lib/affinity";
 import {
   BRAZIL_STATES,
   CHURCHES,
+  EDUCATION_LEVELS,
+  MAX_CHILDREN,
+  MAX_CHURCH_ROLE,
   MAX_HEIGHT_CM,
   MAX_HOBBIES,
   MAX_PHOTOS,
@@ -22,6 +25,7 @@ import type { FormState } from "@/lib/types";
 
 const CHURCH_VALUES = CHURCHES.map(({ value }) => value);
 const SKIN_VALUES = SKIN_COLORS.map(({ value }) => value);
+const EDUCATION_VALUES = EDUCATION_LEVELS.map(({ value }) => value);
 
 // O select e o campo de número vazios chegam como texto vazio.
 const emptyToNull = (value: unknown) => (value === "" ? null : value);
@@ -57,6 +61,25 @@ const schema = z.object({
       .nullable(),
   ),
   church: z.preprocess(emptyToNull, z.enum(CHURCH_VALUES).nullable()),
+  churchRole: z.preprocess(
+    emptyToNull,
+    z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_CHURCH_ROLE, `Diga o que você faz na igreja em até ${MAX_CHURCH_ROLE} caracteres.`)
+      .nullable(),
+  ),
+  children: z.preprocess(
+    emptyToNull,
+    z.coerce
+      .number({ error: "Diga quantos filhos você tem." })
+      .int("Diga quantos filhos você tem.")
+      .min(0, "Diga quantos filhos você tem.")
+      .max(MAX_CHILDREN, "Diga quantos filhos você tem.")
+      .nullable(),
+  ),
+  education: z.preprocess(emptyToNull, z.enum(EDUCATION_VALUES).nullable()),
   skinColor: z.preprocess(emptyToNull, z.enum(SKIN_VALUES).nullable()),
   prefGenders: z.array(z.enum(["male", "female"])),
   prefChurches: z.array(z.enum(CHURCH_VALUES)),
@@ -98,6 +121,9 @@ export async function saveProfile(_: FormState, formData: FormData): Promise<For
     hobbies: parseHobbies(formData.get("hobbies")),
     heightCm: formData.get("height_cm"),
     church: formData.get("church"),
+    churchRole: formData.get("church_role"),
+    children: formData.get("children"),
+    education: formData.get("education"),
     skinColor: formData.get("skin_color"),
     prefGenders: formData.getAll("pref_genders"),
     prefChurches: formData.getAll("pref_churches"),
@@ -113,6 +139,7 @@ export async function saveProfile(_: FormState, formData: FormData): Promise<For
 
   const { name, nickname, bio, gender, birthDate, state, city, neighborhood, hobbies } = parsed.data;
   const { heightCm, church, skinColor, prefGenders, prefChurches, prefSkinColors } = parsed.data;
+  const { churchRole, children, education } = parsed.data;
   const { videoPath, photoPaths } = parsed.data;
 
   const whatsapp = normalizePhone(parsed.data.whatsapp);
@@ -149,6 +176,9 @@ export async function saveProfile(_: FormState, formData: FormData): Promise<For
       hobbies,
       height_cm: heightCm,
       church,
+      church_role: churchRole,
+      children,
+      education,
       skin_color: skinColor,
       pref_genders: prefGenders,
       pref_churches: prefChurches,

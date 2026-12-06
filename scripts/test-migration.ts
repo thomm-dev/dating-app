@@ -876,6 +876,150 @@ async function testLpLeads() {
   check("cadastro cruza com o lead da landing", linked.rows[0].n === 1, linked.rows);
 }
 
+// Campos novos do perfil, denúncia e relato de bug.
+//
+// O que importa aqui: os três campos saem no perfil público e não no deck; a denúncia
+// entra pelo cliente mas não volta por ele — nem para quem denunciou; e o alvo denunciado
+// desaparece do deck de quem denunciou, e só dele.
+async function testReports() {
+  const admin = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => {
+    await db.exec("set role service_role");
+    try {
+      return (await db.query<T>(sql, params)).rows;
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+
+  // Atividade na igreja, filhos e escolaridade
+  await as(
+    ids.ana,
+    "update public.profiles set church_role = 'Baterista', children = 2, education = 'superior_completo' where id = $1",
+    [ids.ana],
+  );
+  const seen = await as(ids.bruno, "select * from public.get_public_profile($1)", [ids.ana]);
+  check(
+    "perfil público traz igreja, filhos e escolaridade",
+    seen[0]?.church_role === "Baterista" && seen[0]?.children === 2 && seen[0]?.education === "superior_completo",
+    seen,
+  );
+  await denied("escolaridade fora da lista", ids.ana, "update public.profiles set education = 'doutorado' where id = $1", [ids.ana]);
+  await denied("filhos fora do limite", ids.ana, "update public.profiles set children = 30 where id = $1", [ids.ana]);
+  await denied("negativo não é número de filhos", ids.ana, "update public.profiles set children = -1 where id = $1", [ids.ana]);
+  await denied("atividade na igreja gigante barrada", ids.ana, "update public.profiles set church_role = $2 where id = $1", [ids.ana, "x".repeat(41)]);
+  // Zero filhos é resposta, e não ausência de resposta: é o que separa "não tenho" de
+  // "não quis dizer".
+  await as(ids.ana, "update public.profiles set children = 0 where id = $1", [ids.ana]);
+  const noKids = await as(ids.bruno, "select children from public.get_public_profile($1)", [ids.ana]);
+  check("zero filhos continua sendo uma resposta", noKids[0]?.children === 0, noKids);
+
+  // O deck segue sem os campos novos: um card com dez linhas é um card que ninguém lê.
+  // Os swipes da Ana saem de cena para o deck ter o que mostrar, e voltam no fim.
+  const anaSwipes = await db.query<{ target_id: string; action: string; is_super: boolean; created_at: Date }>(
+    "select target_id, action, is_super, created_at from public.swipes where swiper_id = $1",
+    [ids.ana],
+  );
+  await db.query("delete from public.swipes where swiper_id = $1", [ids.ana]);
+
+  const deck = await as(ids.ana, "select * from public.discover_profiles()");
+  check(
+    "o deck não carrega os campos novos",
+    deck.length > 0 && !("education" in deck[0]) && !("children" in deck[0]) && !("church_role" in deck[0]),
+    deck[0],
+  );
+
+  // Denúncia
+  await denied("anon não denuncia", null, "insert into public.profile_reports (reporter_id, target_id, reason) values ($1, $2, 'outro')", [ids.ana, ids.bruno]);
+  await denied("não denuncia a si mesmo", ids.ana, "insert into public.profile_reports (reporter_id, target_id, reason) values ($1, $1, 'outro')", [ids.ana]);
+  await denied("não denuncia em nome de outra pessoa", ids.ana, "insert into public.profile_reports (reporter_id, target_id, reason) values ($1, $2, 'outro')", [ids.bruno, ids.carlos]);
+
+  // Perfil que nem completou o cadastro não é denunciável: seria uma forma de descobrir
+  // se um id existe.
+  const bento = "00000000-0000-4000-8000-000000000005";
+  await db.query("insert into auth.users (id) values ($1)", [bento]);
+  await db.query("insert into public.profiles (id, name) values ($1, 'Bento')", [bento]);
+  await denied("perfil incompleto não é denunciável", ids.ana, "insert into public.profile_reports (reporter_id, target_id, reason) values ($1, $2, 'outro')", [ids.ana, bento]);
+
+  await as(
+    ids.ana,
+    "insert into public.profile_reports (reporter_id, target_id, reason, details) values ($1, $2, 'perfil_falso', 'As fotos são de outra pessoa')",
+    [ids.ana, ids.carlos],
+  );
+  check("membro denuncia um perfil", true);
+  await denied("a mesma denúncia não entra duas vezes", ids.ana, "insert into public.profile_reports (reporter_id, target_id, reason) values ($1, $2, 'golpe')", [ids.ana, ids.carlos]);
+  await denied("ninguém lê as denúncias pelo cliente", ids.ana, "select * from public.profile_reports");
+  await denied("nem quem foi denunciado lê", ids.carlos, "select * from public.profile_reports");
+  await denied("cliente não marca denúncia como resolvida", ids.ana, "update public.profile_reports set resolved_at = now()");
+
+  const afterReport = (await as(ids.ana, "select id from public.discover_profiles()")).map(({ id }) => id);
+  check(
+    "quem foi denunciado sai do deck de quem denunciou",
+    !afterReport.includes(ids.carlos) && afterReport.includes(ids.bruno),
+    afterReport,
+  );
+  const othersDeck = (await as(ids.dora, "select id from public.discover_profiles()")).map(({ id }) => id);
+  check(
+    "a denúncia de uma pessoa não esconde o perfil das outras",
+    othersDeck.includes(ids.carlos),
+    othersDeck,
+  );
+
+  // Relato de bug
+  await denied("anon não relata bug", null, "insert into public.bug_reports (user_id, message) values ($1, 'quebrou')", [ids.ana]);
+  await denied("não relata bug em nome de outra pessoa", ids.ana, "insert into public.bug_reports (user_id, message) values ($1, 'quebrou tudo')", [ids.bruno]);
+  await denied("relato vazio barrado", ids.ana, "insert into public.bug_reports (user_id, message) values ($1, 'oi')", [ids.ana]);
+  await as(
+    ids.ana,
+    "insert into public.bug_reports (user_id, message, path, user_agent) values ($1, 'A foto não sobe no iPhone', '/perfil/editar', 'iPhone')",
+    [ids.ana],
+  );
+  check("membro relata um bug", true);
+  await denied("ninguém lê os relatos pelo cliente", ids.ana, "select * from public.bug_reports");
+
+  // As duas filas do painel
+  await denied("cliente não chama admin_reports", ids.ana, "select * from public.admin_reports()");
+  await denied("cliente não chama admin_bugs", ids.ana, "select * from public.admin_bugs()");
+
+  const queue = await admin<{
+    target_name: string;
+    reporter_name: string;
+    target_reports: number;
+    target_blocked: boolean;
+    resolved_at: Date | null;
+  }>("select * from public.admin_reports()");
+  check(
+    "a fila do painel resolve os dois nomes e conta o histórico",
+    queue.length === 1 &&
+      queue[0].target_name === "Carlos" &&
+      queue[0].reporter_name === "Ana" &&
+      queue[0].target_reports === 1 &&
+      queue[0].target_blocked === false &&
+      queue[0].resolved_at === null,
+    queue,
+  );
+
+  const bugs = await admin<{ user_name: string | null; path: string | null }>("select * from public.admin_bugs()");
+  check("a fila de problemas traz o autor e a tela", bugs.length === 1 && bugs[0].user_name === "Ana" && bugs[0].path === "/perfil/editar", bugs);
+
+  // Resolver é coisa do painel: tira da fila sem apagar o histórico.
+  await admin("update public.profile_reports set resolved_at = now()");
+  const resolved = await admin<{ resolved_at: Date | null }>("select resolved_at from public.profile_reports");
+  check("o painel marca a denúncia como resolvida", resolved[0]?.resolved_at !== null, resolved);
+
+  // Devolve o estado: o deck e os swipes da Ana são usados pelos testes seguintes.
+  await db.query("delete from public.profile_reports where reporter_id = $1", [ids.ana]);
+  await db.query("delete from public.bug_reports where user_id = $1", [ids.ana]);
+  await db.query("delete from public.profiles where id = $1", [bento]);
+  await db.query("delete from auth.users where id = $1", [bento]);
+  await db.query("update public.profiles set church_role = null, children = null, education = null where id = $1", [ids.ana]);
+  for (const swipe of anaSwipes.rows) {
+    await db.query(
+      "insert into public.swipes (swiper_id, target_id, action, is_super, created_at) values ($1, $2, $3, $4, $5)",
+      [ids.ana, swipe.target_id, swipe.action, swipe.is_super, swipe.created_at],
+    );
+  }
+}
+
 async function run() {
   await setup();
 
@@ -990,6 +1134,7 @@ async function run() {
   await testLimits();
   await testDailyLogin();
   await testAdminMetrics();
+  await testReports();
 
   // Assinaturas
   await db.query("insert into public.subscriptions (user_id, checkout_id) values ($1, 'bill_1')", [ids.ana]);

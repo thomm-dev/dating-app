@@ -1,12 +1,16 @@
 import {
   BadgeCheck,
+  Baby,
+  Church,
   Eye,
+  GraduationCap,
   Heart,
   MapPin,
   MessageCircle,
   Ruler,
   Settings,
   Star,
+  UserPen,
 } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -20,19 +24,60 @@ import { LoopVideo } from "@/components/loop-video";
 import { WhatsAppButton } from "@/components/whatsapp-button";
 import { Wordmark } from "@/components/wordmark";
 import { placeLabel, sameRegion, tagHobbies } from "@/lib/affinity";
-import { APP_NAME, churchLabel } from "@/lib/config";
+import { APP_NAME, churchLabel, educationLabel } from "@/lib/config";
 import { requireMember } from "@/lib/dal";
 import { signPaths } from "@/lib/media";
 import { whatsappUrl } from "@/lib/phone";
 import { rewardLink } from "@/lib/rewards";
 import { createClient } from "@/lib/supabase/server";
 import type { Profile, ProfileStats, PublicProfile, RewardRow } from "@/lib/types";
+import { ReportButton } from "./report-button";
 
 export const metadata: Metadata = { title: "Perfil" };
 
 const idSchema = z.uuid();
 
 type ProfileDetails = PublicProfile & { is_match: boolean };
+
+// Atividade na igreja, escolaridade e filhos. Fora do card do topo de propósito: lá cabem
+// três linhas antes de ninguém ler nenhuma, e estes três são o assunto de quem já se
+// interessou e desceu a tela.
+//
+// A seção inteira some quando a pessoa não preencheu nada — os três campos são opcionais, e
+// um card com um rótulo só diria mais sobre o formulário do que sobre ela.
+function DetailsCard({ person }: { person: ProfileDetails }) {
+  const childrenLabel =
+    typeof person.children !== "number"
+      ? null
+      : person.children === 0
+        ? "Não tem filhos"
+        : person.children === 1
+          ? "1 filho"
+          : `${person.children} filhos`;
+
+  const rows = [
+    { icon: Church, label: "Na igreja", value: person.church_role ?? null },
+    { icon: GraduationCap, label: "Escolaridade", value: educationLabel(person.education ?? null) },
+    { icon: Baby, label: "Filhos", value: childrenLabel },
+  ].filter((row) => row.value !== null);
+
+  if (rows.length === 0) return null;
+
+  return (
+    <section className="rounded-3xl bg-surface p-5">
+      <h2 className="font-display text-xl font-semibold">Detalhes</h2>
+      <dl className="mt-3 space-y-2.5">
+        {rows.map(({ icon: Icon, label, value }) => (
+          <div key={label} className="flex items-baseline gap-3">
+            <Icon className="size-4 shrink-0 translate-y-0.5 text-coral" aria-hidden />
+            <dt className="shrink-0 text-sm text-muted">{label}</dt>
+            <dd className="min-w-0 flex-1 text-right text-sm font-medium break-words">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
 
 // As métricas são de todo mundo. Sem elas (erro na RPC), a seção some em vez de virar paywall.
 function StatsCard({ stats }: { stats: ProfileStats | null }) {
@@ -185,15 +230,26 @@ async function Content({ params }: { params: PageProps<"/perfil/[id]">["params"]
         <BackButton />
         <Wordmark />
         {isOwn ? (
-          <Link
-            href="/perfil/editar"
-            aria-label="Editar perfil"
-            className="flex size-10 items-center justify-center rounded-full bg-surface text-cream transition hover:bg-raised"
-          >
-            <Settings className="size-4" aria-hidden />
-          </Link>
+          // Dois botões, e não um: editar é o que a pessoa vem fazer aqui e continua a um
+          // toque; a engrenagem leva ao resto (assinatura, relato de problema, sair).
+          <div className="flex items-center gap-2">
+            <Link
+              href="/perfil/editar"
+              aria-label="Editar perfil"
+              className="flex size-10 items-center justify-center rounded-full bg-surface text-cream transition hover:bg-raised"
+            >
+              <UserPen className="size-4" aria-hidden />
+            </Link>
+            <Link
+              href="/perfil/configuracoes"
+              aria-label="Configurações"
+              className="flex size-10 items-center justify-center rounded-full bg-surface text-cream transition hover:bg-raised"
+            >
+              <Settings className="size-4" aria-hidden />
+            </Link>
+          </div>
         ) : (
-          <span className="size-10" aria-hidden />
+          <ReportButton targetId={person.id} name={displayName} />
         )}
       </header>
 
@@ -267,6 +323,8 @@ async function Content({ params }: { params: PageProps<"/perfil/[id]">["params"]
             </p>
           </section>
         )}
+
+        <DetailsCard person={person} />
 
         {gallery.map((url) => (
           <img

@@ -273,6 +273,16 @@ async function handleRest(req, res, url, rawBody) {
   const wantsRows = prefer.includes("return=representation");
   const select = selectList(params);
 
+  // Sem `return=representation`, a escrita não lê nada de volta — é o que o PostgREST faz
+  // de verdade. Não é detalhe: há tabela que o cliente só pode escrever (denúncia, relato
+  // de bug), sem nenhum grant de select. Um `returning *` escondido aqui faria essas
+  // escritas falharem por permissão só no teste, e passarem em produção.
+  const mutate = (statement) =>
+    wantsRows
+      ? `with changed as (${statement} returning *)
+         select coalesce(json_agg(t), '[]'::json) as rows from (select ${select} from changed) t`
+      : statement;
+
   if (req.method === "POST") {
     const body = JSON.parse(rawBody.toString());
     const rows = Array.isArray(body) ? body : [body];
@@ -287,9 +297,9 @@ async function handleRest(req, res, url, rawBody) {
       const updates = columns.map((column) => `${ident(column)} = excluded.${ident(column)}`).join(",");
       conflict = `on conflict (${keys}) do update set ${updates}`;
     }
-    const sql = `with changed as (
-      insert into ${target} (${columns.map(ident).join(",")}) values ${values} ${conflict} returning *
-    ) select coalesce(json_agg(t), '[]'::json) as rows from (select ${select} from changed) t`;
+    const sql = mutate(
+      `insert into ${target} (${columns.map(ident).join(",")}) values ${values} ${conflict}`,
+    );
     const result = await runAs(claims, sql);
     if (wantsRows) sendRows(req, res, result.rows[0].rows, 201);
     else sendJson(res, 201);
@@ -301,9 +311,7 @@ async function handleRest(req, res, url, rawBody) {
     // A lista de gostos é jsonb: como array comum, viraria um array do Postgres.
     const toSql = (key, value) => (key === "hobbies" ? lit({ toJSON: () => value }) : lit(value));
     const assignments = Object.entries(body).map(([key, value]) => `${ident(key)} = ${toSql(key, value)}`).join(",");
-    const sql = `with changed as (
-      update ${target} set ${assignments} ${whereClause(params)} returning *
-    ) select coalesce(json_agg(t), '[]'::json) as rows from (select ${select} from changed) t`;
+    const sql = mutate(`update ${target} set ${assignments} ${whereClause(params)}`);
     const result = await runAs(claims, sql);
     if (wantsRows) sendRows(req, res, result.rows[0].rows);
     else sendJson(res, 204);
@@ -311,9 +319,7 @@ async function handleRest(req, res, url, rawBody) {
   }
 
   if (req.method === "DELETE") {
-    const sql = `with changed as (
-      delete from ${target} ${whereClause(params)} returning *
-    ) select coalesce(json_agg(t), '[]'::json) as rows from (select ${select} from changed) t`;
+    const sql = mutate(`delete from ${target} ${whereClause(params)}`);
     const result = await runAs(claims, sql);
     if (wantsRows) sendRows(req, res, result.rows[0].rows);
     else sendJson(res, 204);
@@ -366,6 +372,11 @@ function newSession(user) {
   };
 }
 
+// Tokens de recuperação em aberto, e o último de cada e-mail para o teste conseguir
+// abrir o link sem caixa de entrada.
+const recoveryTokens = new Map();
+const lastRecoveryToken = new Map();
+
 const authError = (res, status, code, msg) => sendJson(res, status, { code: status, error_code: code, msg });
 
 async function handleAuth(req, res, url, rawBody) {
@@ -389,7 +400,43 @@ async function handleAuth(req, res, url, rawBody) {
     const claims = verify((req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""));
     const user = claims?.sub && users.get(claims.sub);
     if (!user) return authError(res, 403, "bad_jwt", "invalid JWT");
+
+    // Troca de senha: é o que a tela de recuperação faz depois de consumir o token.
+    if (req.method === "PUT" && typeof body.password === "string") {
+      if (body.password.length < 6) return authError(res, 422, "weak_password", "Weak password");
+      user.password = body.password;
+    }
     return sendJson(res, 200, publicUser(user));
+  }
+
+  // Recuperação de senha: o app pede o link pela service role e manda o e-mail por conta
+  // própria, com o template dele. Aqui o token fica guardado para o teste poder abrir o
+  // link que, em produção, chegaria na caixa de entrada.
+  if (route === "/admin/generate_link") {
+    if (claimsOf(req).role !== "service_role") return authError(res, 403, "not_admin", "not admin");
+    const user = [...users.values()].find((candidate) => candidate.email === body.email);
+    if (!user) return authError(res, 404, "user_not_found", "User not found");
+
+    const hashedToken = crypto.randomUUID().replace(/-/g, "");
+    recoveryTokens.set(hashedToken, user.id);
+    lastRecoveryToken.set(user.email, hashedToken);
+
+    return sendJson(res, 200, {
+      ...publicUser(user),
+      action_link: `${APP_URL}/nova-senha?token=${hashedToken}`,
+      email_otp: "000000",
+      hashed_token: hashedToken,
+      redirect_to: body.redirect_to ?? "",
+      verification_type: body.type,
+    });
+  }
+
+  if (route === "/verify") {
+    const userId = body.type === "recovery" ? recoveryTokens.get(body.token_hash) : undefined;
+    if (!userId) return authError(res, 403, "otp_expired", "Token has expired or is invalid");
+    // Vale uma vez: é o que faz o link do e-mail não virar uma chave permanente.
+    recoveryTokens.delete(body.token_hash);
+    return sendJson(res, 200, newSession(users.get(userId)));
   }
 
   if (route === "/logout") return sendJson(res, 204);
@@ -684,6 +731,10 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/__env") return sendJson(res, 200, APP_ENV);
     if (url.pathname === "/__webhooks") return sendJson(res, 200, webhookLog);
     if (url.pathname === "/__files") return sendJson(res, 200, [...files.keys()]);
+    // O token que teria ido por e-mail na recuperação de senha.
+    if (url.pathname === "/__recovery") {
+      return sendJson(res, 200, { token: lastRecoveryToken.get(url.searchParams.get("email")) ?? null });
+    }
     if (url.pathname === "/__webhook" && req.method === "POST") {
       const { event, data } = JSON.parse(rawBody.toString());
       return sendJson(res, 200, { status: await sendWebhook(event, data) });
