@@ -1603,6 +1603,96 @@ for (const { context } of Object.values(members)) await context.close();
   await queueContext.close();
 }
 
+// ---- vídeos
+//
+// O link cadastrado pelo formulário é do Kwai de propósito: é a única das quatro
+// plataformas sem oEmbed, então o cadastro não sai da máquina e o teste não depende da
+// internet. O do YouTube entra direto no banco, para conferir o card que toca aqui dentro.
+{
+  const panelContext = await browser.newContext(mobile);
+  const panel = await panelContext.newPage();
+  watch(panel, "painel-videos");
+  await panel.goto(`${APP}/entrar`);
+  await panel.getByLabel("E-mail").fill("admin@exemplo.com");
+  await panel.getByLabel("Senha").fill("nova-senha-admin");
+  await panel.getByRole("button", { name: "Entrar" }).click();
+  await panel.waitForURL("**/admin");
+
+  await panel.goto(`${APP}/admin/videos`);
+  await panel.getByPlaceholder("Cole o link do vídeo").fill("https://www.kwai.com/@pastorjovem/video/5214890123456");
+  await panel.getByPlaceholder("Título (opcional)").fill("Culto de jovens na quarta");
+  await panel.getByPlaceholder("Canal ou perfil (opcional)").fill("@pastorjovem");
+  await panel.getByRole("button", { name: "Adicionar vídeo" }).click();
+  await panel.getByRole("button", { name: "Pausar" }).waitFor();
+
+  const cadastrado = await sql("select source, external_id, url, title from videos");
+  check(
+    "o admin cadastra o vídeo pelo link",
+    cadastrado.length === 1 &&
+      cadastrado[0].source === "kwai" &&
+      cadastrado[0].external_id === "5214890123456" &&
+      cadastrado[0].title === "Culto de jovens na quarta",
+    cadastrado,
+  );
+
+  // O mesmo link de novo não pode virar duas linhas na aba.
+  await panel.getByPlaceholder("Cole o link do vídeo").fill("https://www.kwai.com/@pastorjovem/video/5214890123456");
+  await panel.getByRole("button", { name: "Adicionar vídeo" }).click();
+  await panel.getByText("Esse vídeo já está cadastrado.").waitFor();
+  check("o mesmo vídeo não entra duas vezes", (await countRows("videos")) === 1);
+
+  // Link válido, plataforma que o app não exibe: o servidor recusa com nome aos bois.
+  await panel.getByPlaceholder("Cole o link do vídeo").fill("https://vimeo.com/123456");
+  await panel.getByRole("button", { name: "Adicionar vídeo" }).click();
+  await panel.getByText("Link não reconhecido.", { exact: false }).waitFor();
+  check("link de plataforma que o app não exibe não entra", (await countRows("videos")) === 1);
+
+  await sql(`insert into videos (source, external_id, url, title, author)
+    values ('youtube', 'dQw4w9WgXcQ', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'Louvor da manhã', 'Canal Jovem')`);
+  await shot(panel, "50-admin-videos");
+
+  // A aba, pela pessoa.
+  const watcherContext = await browser.newContext(mobile);
+  const watcher = await watcherContext.newPage();
+  watch(watcher, "videos");
+  await watcher.goto(`${APP}/entrar`);
+  await watcher.getByLabel("E-mail").fill(EMAIL);
+  await watcher.getByLabel("Senha").fill(PASSWORD);
+  await watcher.getByRole("button", { name: "Entrar" }).click();
+  await watcher.waitForURL("**/inicio");
+
+  await watcher.getByRole("link", { name: "Vídeos" }).click();
+  await watcher.waitForURL("**/videos");
+  await watcher.getByText("Louvor da manhã").waitFor();
+  check("a aba abre pela navegação de baixo", watcher.url().endsWith("/videos"));
+  check("os dois vídeos aparecem no feed", (await watcher.getByRole("article").count()) === 2);
+
+  // O YouTube toca aqui dentro; o resto abre fora. É a diferença que o card promete antes
+  // do toque, para ninguém ficar esperando o vídeo começar na tela errada.
+  check(
+    "o card do YouTube promete tocar na hora",
+    (await watcher.getByText("Toque para assistir aqui").count()) === 1,
+  );
+  check("o card do Kwai avisa que abre fora", (await watcher.getByText("Abre no Kwai").count()) === 1);
+  await shot(watcher, "51-videos");
+
+  // Pausar no painel tem de sumir da aba, não só parar de ser oferecido.
+  await panel.goto(`${APP}/admin/videos`);
+  await panel.getByRole("button", { name: "Pausar" }).first().click();
+  await panel.getByRole("button", { name: "Ativar" }).first().waitFor();
+  await watcher.reload();
+  await watcher.getByRole("article").first().waitFor();
+  check(
+    "vídeo pausado sai da aba",
+    (await watcher.getByRole("article").count()) === 1 &&
+      (await watcher.getByText("Louvor da manhã").count()) === 0,
+  );
+
+  await watcherContext.close();
+  await panelContext.close();
+  await sql("delete from videos");
+}
+
 // ---- esqueci minha senha
 //
 // Fica no fim porque troca a senha do João de verdade: daqui para frente a antiga não

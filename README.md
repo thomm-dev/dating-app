@@ -16,8 +16,10 @@ Stack: Next.js 16, TypeScript, Tailwind 4, Supabase e AbacatePay.
 6. Quem deu match conversa pelo chat do app (`/conversas/[id]`), sem precisar do Pro.
 7. No plano gratuito são `FREE_SWIPES_PER_DAY` swipes e `FREE_SUPER_LIKES_PER_DAY` super like por dia, e em `/curtidas` só aparece quem mandou super like — o resto da lista fica coberto. O Pro (`/pro`) abre a lista, libera o WhatsApp, deixa criar eventos, dá `PRO_SUPER_LIKES_PER_DAY` super likes por dia e tira os anúncios.
 8. Em `/eventos`, todo mundo vê e confirma presença. Criar evento é do Pro.
-9. Dentro do perfil de alguém dá para denunciar a pessoa, e em `/perfil/configuracoes` dá para relatar um problema. As duas filas chegam em `/admin/denuncias`, onde a equipe resolve ou bloqueia.
-10. O admin cadastra anúncios em `/admin/anuncios`. Eles entram entre os cards do deck, um a cada `ADS_EVERY` pessoas. Quem é Pro não recebe nenhum.
+9. Em `/videos`, um feed de vídeos curtos sobre igreja, cadastrados pela equipe. O app guarda
+   o link, não o arquivo.
+10. Dentro do perfil de alguém dá para denunciar a pessoa, e em `/perfil/configuracoes` dá para relatar um problema. As duas filas chegam em `/admin/denuncias`, onde a equipe resolve ou bloqueia.
+11. O admin cadastra anúncios em `/admin/anuncios`. Eles entram entre os cards do deck, um a cada `ADS_EVERY` pessoas. Quem é Pro não recebe nenhum.
 
 ## Rodando localmente
 
@@ -63,10 +65,10 @@ O app abre em <http://localhost:3000> e o admin entra por `/entrar`.
 
 Rode `npm test` a cada mudança e `npm run test:e2e` antes de publicar. Toda correção de bug deve entrar com um teste que falharia sem ela.
 
-- **Banco** (`scripts/test-migration.ts`): repetição no deck, quem vê o quê nos stories, métricas, anúncios, preferências, chat, eventos, denúncias, relatos de problema, aviso de curtida, mensagem do dia e acesso direto às
-  tabelas.
+- **Banco** (`scripts/test-migration.ts`): repetição no deck, quem vê o quê nos stories, métricas, anúncios, preferências, chat, eventos, denúncias, relatos de problema, aviso de curtida, mensagem do dia, aba de vídeos e
+  acesso direto às tabelas.
 - **Ponta a ponta** (`tests/e2e/regression.mjs`): do cadastro na LP ao cancelamento do Pro, passando por stories, métricas, chat, eventos, denúncia, configurações, recuperação de senha,
-  mensagem do dia e PWA.
+  mensagem do dia, aba de vídeos e PWA.
 
 A regressão usa o Chromium do Playwright: instale uma vez com `npx playwright-core install chromium`. Ela usa as migrations reais num Postgres em memória, com Supabase e AbacatePay simulados em `tests/e2e/fake-backend.mjs`, e gera o build em `.next-e2e`. Nada toca os serviços de verdade. As capturas de tela ficam em `tests/e2e/.output/shots`.
 
@@ -88,7 +90,7 @@ O cancelamento no AbacatePay é imediato e irreversível, e a tela do Pro avisa 
 
 ## Painel
 
-Quatro telas, com a navegação no topo de todas:
+Cinco telas, com a navegação no topo de todas:
 
 - **`/admin` — Métricas.** Cadastros, perfis completos, quem abriu o app e quando, divisão
   por gênero, faixa de idade, região e estado, e o funil por origem de tráfego. Os números
@@ -100,6 +102,7 @@ Quatro telas, com a navegação no topo de todas:
   olhado. Em cada denúncia dá para bloquear a pessoa denunciada ali mesmo, e o card mostra
   quantas denúncias ela já recebeu — é o número que diz se é caso isolado ou padrão.
 - **`/admin/anuncios` — Anúncios.**
+- **`/admin/videos` — Vídeos.** Cola o link, e o título e a capa vêm da plataforma.
 
 Cada gráfico traz "Ver os números", que abre a mesma informação em tabela: no celular não
 existe passar o mouse, e sem a tabela o valor de uma barra pequena não teria como ser lido.
@@ -138,6 +141,34 @@ perfil: com o teto de 1440 a imagem 3:5 chegaria em 864px de largura e ficaria m
 Métricas ficam em `ad_events`. A exibição é **única por anúncio/pessoa/dia** (índice único
 parcial), para a tabela não crescer sem limite; o clique conta todas as vezes. Excluir um
 anúncio leva os eventos junto, então para guardar o histórico o admin pausa em vez de excluir.
+
+## Vídeos
+
+A aba `/videos` é um feed de vídeos curtos sobre igreja, um card por tela. **O app guarda o
+link, nunca o arquivo**: baixar e hospedar vídeo de terceiro é reprodução de obra protegida
+sem autorização (LDA 9.610/98) e viola o termo de uso das quatro plataformas — com anúncio do
+nosso lado não há argumento de citação que segure. Quem toca é a plataforma de origem, e é
+ela que conta a visualização.
+
+Quem cadastra é a equipe, em `/admin/videos`. Ninguém posta de dentro do app: sem curadoria,
+uma aba de vídeo em app de relacionamento vira o canal de divulgação de quem descobrir
+primeiro.
+
+Só o **YouTube** toca dentro do app — é o único cujo player aceita iframe e tem API. TikTok,
+Instagram e Kwai viram card que abre no app deles, e o card diz isso antes do toque. Não é
+escolha de gosto:
+
+- **TikTok** está descontinuando o oEmbed, e a Display API só lê os vídeos do próprio criador
+  logado: não há caminho legítimo para puxar vídeo de terceiro.
+- **Instagram** liberou o oEmbed sem token em junho de 2026, mas o embed é um cartão com
+  marca própria, que na prática manda assistir no Instagram.
+- **Kwai** não publica nada. Para ele, o admin digita título e autor na mão.
+
+Título, autor e capa vêm do oEmbed da própria plataforma, e **nada disso é obrigatório**: se o
+endereço sair do ar, o admin preenche os campos e a aba continua. A capa é copiada para o
+Storage (`videos/`) porque a URL que o TikTok e o Instagram devolvem expira em horas.
+
+Pausar em `/admin/videos` tira o vídeo da aba na hora — quem filtra é a RLS, não o app.
 
 ## PWA
 

@@ -1,3 +1,5 @@
+import type { VideoSource } from "@/lib/video";
+
 export type Gender = "male" | "female";
 export type ReportReason =
   | "perfil_falso"
@@ -230,6 +232,20 @@ export type Ad = {
   description: string;
   image_path: string;
   target_url: string;
+  active: boolean;
+  created_at: string;
+};
+
+// Um vídeo curto da aba Vídeos. O app guarda o link, não o arquivo: quem toca é a
+// plataforma de origem.
+export type Video = {
+  id: string;
+  source: VideoSource;
+  external_id: string;
+  url: string;
+  title: string | null;
+  author: string | null;
+  thumbnail_path: string | null;
   active: boolean;
   created_at: string;
 };

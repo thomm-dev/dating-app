@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { CalendarDays, Heart, Layers, User } from "lucide-react";
+import { CalendarDays, Heart, Layers, Play, User } from "lucide-react";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
 const ITEMS = [
   { key: "inicio", href: "/inicio", label: "Início", icon: Layers },
+  { key: "videos", href: "/videos", label: "Vídeos", icon: Play },
   { key: "matches", href: "/matches", label: "Matches", icon: Heart },
   { key: "eventos", href: "/eventos", label: "Eventos", icon: CalendarDays },
   { key: "perfil", href: "/perfil", label: "Perfil", icon: User },

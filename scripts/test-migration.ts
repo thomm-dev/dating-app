@@ -1154,6 +1154,7 @@ async function run() {
   await testAdminMetrics();
   await testReports();
   await testDailyMessage();
+  await testVideos();
 
   // Assinaturas
   await db.query("insert into public.subscriptions (user_id, checkout_id) values ($1, 'bill_1')", [ids.ana]);
@@ -1271,6 +1272,67 @@ async function testDailyMessage() {
   await db.query("delete from public.push_subscriptions where endpoint like 'https://fcm.exemplo/%'");
   await db.query("delete from public.daily_messages");
   await db.query("update public.profiles set daily_message = true");
+}
+
+// A aba de vídeos: quem vê o quê, e quem pode cadastrar.
+async function testVideos() {
+  await db.query(
+    `insert into public.videos (source, external_id, url, title, author) values
+       ('youtube', 'dQw4w9WgXcQ', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'Louvor da manhã', 'Canal Jovem'),
+       ('tiktok', '7312345678901234567', 'https://www.tiktok.com/@igreja/video/7312345678901234567', 'Palavra de hoje', '@igreja')`,
+  );
+
+  const vistos = await as<{ source: string }>(ids.ana, "select source from public.videos");
+  check("membro vê os vídeos da aba", vistos.length === 2, vistos);
+
+  await db.query("update public.videos set active = false where source = 'tiktok'");
+  const semPausado = await as<{ source: string }>(ids.ana, "select source from public.videos");
+  check(
+    "vídeo pausado sai da aba na hora",
+    semPausado.length === 1 && semPausado[0]?.source === "youtube",
+    semPausado,
+  );
+
+  // Nem chega na RLS: anon não tem grant nenhum na tabela.
+  await denied("anon não vê a aba de vídeos", null, "select * from public.videos");
+
+  await db.query("update public.profiles set blocked_at = now() where id = $1", [ids.ana]);
+  const deBloqueado = await as(ids.ana, "select * from public.videos");
+  check("perfil bloqueado não vê a aba de vídeos", deBloqueado.length === 0, deBloqueado);
+  await db.query("update public.profiles set blocked_at = null where id = $1", [ids.ana]);
+
+  await denied(
+    "usuário não cadastra vídeo",
+    ids.ana,
+    "insert into public.videos (source, external_id, url) values ('youtube', 'abc123', 'https://www.youtube.com/watch?v=abc123')",
+  );
+  await denied("usuário não pausa vídeo", ids.ana, "update public.videos set active = false");
+  await denied("usuário não apaga vídeo", ids.ana, "delete from public.videos");
+
+  let repetiu = false;
+  try {
+    await db.query(
+      `insert into public.videos (source, external_id, url)
+       values ('youtube', 'dQw4w9WgXcQ', 'https://www.youtube.com/shorts/dQw4w9WgXcQ')`,
+    );
+    repetiu = true;
+  } catch {
+    repetiu = false;
+  }
+  check("o mesmo vídeo não entra duas vezes", !repetiu);
+
+  let linkRuim = false;
+  try {
+    await db.query(
+      "insert into public.videos (source, external_id, url) values ('youtube', 'xyz789', 'javascript:alert(1)')",
+    );
+    linkRuim = true;
+  } catch {
+    linkRuim = false;
+  }
+  check("o banco recusa link que não é https", !linkRuim);
+
+  await db.query("delete from public.videos");
 }
 
 // Bloqueio. Sem a fila de aprovação, é a única forma de tirar alguém da plataforma —
