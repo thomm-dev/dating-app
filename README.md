@@ -63,8 +63,10 @@ O app abre em <http://localhost:3000> e o admin entra por `/entrar`.
 
 Rode `npm test` a cada mudança e `npm run test:e2e` antes de publicar. Toda correção de bug deve entrar com um teste que falharia sem ela.
 
-- **Banco** (`scripts/test-migration.ts`): repetição no deck, quem vê o quê nos stories, métricas, anúncios, preferências, chat, eventos, denúncias, relatos de problema, aviso de curtida e acesso direto às tabelas.
-- **Ponta a ponta** (`tests/e2e/regression.mjs`): do cadastro na LP ao cancelamento do Pro, passando por stories, métricas, chat, eventos, denúncia, configurações, recuperação de senha e PWA.
+- **Banco** (`scripts/test-migration.ts`): repetição no deck, quem vê o quê nos stories, métricas, anúncios, preferências, chat, eventos, denúncias, relatos de problema, aviso de curtida, mensagem do dia e acesso direto às
+  tabelas.
+- **Ponta a ponta** (`tests/e2e/regression.mjs`): do cadastro na LP ao cancelamento do Pro, passando por stories, métricas, chat, eventos, denúncia, configurações, recuperação de senha,
+  mensagem do dia e PWA.
 
 A regressão usa o Chromium do Playwright: instale uma vez com `npx playwright-core install chromium`. Ela usa as migrations reais num Postgres em memória, com Supabase e AbacatePay simulados em `tests/e2e/fake-backend.mjs`, e gera o build em `.next-e2e`. Nada toca os serviços de verdade. As capturas de tela ficam em `tests/e2e/.output/shots`.
 
@@ -182,6 +184,32 @@ npx web-push generate-vapid-keys
 Sem elas, o app funciona normalmente e não oferece as notificações. Trocar as chaves invalida os aparelhos já inscritos.
 
 O link da senha, a recuperação de senha, novas mensagens, matches e pagamentos usam Resend. Configure `RESEND_API_KEY` e um `RESEND_FROM_EMAIL` de um domínio verificado no Resend. Sem essas variáveis, o app continua funcionando, mas os e-mails não são enviados.
+
+### Mensagem do dia
+
+Toda manhã sai uma notificação com um versículo, sorteado da lista em `lib/daily-message.ts`.
+Os textos ficam no código de propósito: é conteúdo editorial, revisado em commit, e não dado
+que alguém cria por uma tela. O banco só guarda qual mensagem saiu em qual dia
+(`daily_messages`), e é isso que evita repetir a frase da semana passada e enviar duas vezes
+no mesmo dia — a data é chave primária, então a segunda chamada para aqui.
+
+Quem dispara é o agendador em `vercel.json`, que chama `/api/cron/daily-message` às 10h UTC,
+ou seja 7h de Brasília. Para mudar o horário, mude o cron (`"0 10 * * *"`) — está em UTC, e o
+Brasil não tem horário de verão. No plano Hobby da Vercel o agendamento é aproximado: a
+chamada acontece em algum momento daquela hora, e só uma vez por dia.
+
+A rota fica aberta na internet como qualquer outra, então ela exige `CRON_SECRET` em
+`Authorization: Bearer`. A Vercel manda esse cabeçalho sozinha quando a variável existe no
+projeto. **Sem a variável, a rota recusa tudo**, inclusive o agendador: é melhor o aviso não
+sair do que qualquer um poder notificar a base inteira. Para disparar na mão:
+
+```bash
+curl -H "Authorization: Bearer $CRON_SECRET" https://SEU_DOMINIO/api/cron/daily-message
+```
+
+Cada pessoa desliga a mensagem do dia em `/perfil/configuracoes`, e começa ligada. O botão
+existe para que a saída de quem se incomoda não seja bloquear a notificação no navegador —
+de lá não se volta, e com ela iriam também os avisos de curtida e de mensagem.
 
 Para melhorar a entrega, verifique o domínio remetente no Resend e publique os registros SPF e DKIM indicados por ele. Configure também um DMARC no DNS, começando com uma política de monitoramento (`p=none`) antes de endurecê-la. Use endereço do seu próprio domínio como remetente, não um endereço gratuito.
 

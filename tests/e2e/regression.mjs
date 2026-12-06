@@ -1691,6 +1691,78 @@ for (const { context } of Object.values(members)) await context.close();
   await back.close();
 }
 
+// ---- mensagem do dia
+{
+  // A rota é pública como qualquer outra: o que separa o agendador de um curioso é o
+  // segredo. Sem ele, a notificação da base inteira estaria a um GET de distância.
+  const semSegredo = await fetch(`${APP}/api/cron/daily-message`);
+  check("a rota do cron recusa quem não tem o segredo", semSegredo.status === 401, semSegredo.status);
+
+  const errado = await fetch(`${APP}/api/cron/daily-message`, {
+    headers: { authorization: "Bearer segredo-errado" },
+  });
+  check("segredo errado também não passa", errado.status === 401, errado.status);
+
+  const aninha = (await sql("select id from profiles where nickname = 'Aninha'"))[0].id;
+  const device = createECDH("prime256v1");
+  device.generateKeys();
+  await sql(`insert into push_subscriptions (endpoint, user_id, p256dh, auth) values
+    ('${BACKEND}/__push/diaria', '${aninha}', '${device.getPublicKey("base64url")}', '${randomBytes(16).toString("base64url")}')`);
+
+  // Quantos aparelhos existem no banco. A mensagem do dia é o único aviso que fala com a
+  // base inteira: as outras seções do teste deixaram inscrições pelo caminho, e é para
+  // todas elas que o envio tem de ir.
+  const inscritos = (await sql("select endpoint from push_subscriptions")).length;
+  const antes = (await (await fetch(`${BACKEND}/__pushes`)).json()).length;
+  const cron = { headers: { authorization: `Bearer ${process.env.CRON_SECRET}` } };
+
+  const primeira = await (await fetch(`${APP}/api/cron/daily-message`, cron)).json();
+  check("o cron envia para todos os aparelhos inscritos", primeira.sent === inscritos, {
+    primeira,
+    inscritos,
+  });
+
+  const depois = await (await fetch(`${BACKEND}/__pushes`)).json();
+  const enviados = depois.slice(antes).map(({ path }) => path);
+  check("saiu uma notificação por aparelho", enviados.length === inscritos, enviados);
+  check(
+    "o aparelho inscrito agora recebeu a mensagem",
+    enviados.includes("/__push/diaria"),
+    enviados,
+  );
+
+  // O mesmo dia, de novo: o agendador pode repetir a chamada, e a segunda não pode virar
+  // uma segunda notificação.
+  const segunda = await (await fetch(`${APP}/api/cron/daily-message`, cron)).json();
+  const aindaDepois = (await (await fetch(`${BACKEND}/__pushes`)).json()).length;
+  check("a segunda chamada do dia não envia nada", Boolean(segunda.skipped), segunda);
+  check("e ninguém recebe duas vezes", aindaDepois === depois.length, { aindaDepois });
+
+  const registro = await sql("select message_key, sent_to from daily_messages");
+  check(
+    "o envio fica registrado com a mensagem e quantos receberam",
+    registro.length === 1 && registro[0].sent_to === inscritos && Boolean(registro[0].message_key),
+    registro,
+  );
+
+  // Desligar nas configurações tira a pessoa do envio do dia seguinte.
+  await sql(`update profiles set daily_message = false where id = '${aninha}'`);
+  await sql("delete from daily_messages");
+  const marcados = (await (await fetch(`${BACKEND}/__pushes`)).json()).length;
+  const terceira = await (await fetch(`${APP}/api/cron/daily-message`, cron)).json();
+  const aposDesligar = await (await fetch(`${BACKEND}/__pushes`)).json();
+  const novos = aposDesligar.slice(marcados).map(({ path }) => path);
+  check(
+    "quem desligou não recebe a mensagem do dia",
+    terceira.sent === inscritos - 1 && !novos.includes("/__push/diaria"),
+    { terceira, inscritos, novos },
+  );
+
+  await sql(`update profiles set daily_message = true where id = '${aninha}'`);
+  await sql(`delete from push_subscriptions where endpoint like '%/__push/diaria'`);
+  await sql("delete from daily_messages");
+}
+
 await browser.close();
 
 console.log("\nProblemas de console:");

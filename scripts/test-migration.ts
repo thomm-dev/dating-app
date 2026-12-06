@@ -1153,6 +1153,7 @@ async function run() {
   await testDailyLogin();
   await testAdminMetrics();
   await testReports();
+  await testDailyMessage();
 
   // Assinaturas
   await db.query("insert into public.subscriptions (user_id, checkout_id) values ($1, 'bill_1')", [ids.ana]);
@@ -1166,6 +1167,110 @@ async function run() {
 
   console.log(failures === 0 ? "\nTudo certo." : `\n${failures} falha(s).`);
   process.exit(failures === 0 ? 0 : 1);
+}
+
+// Mensagem do dia: quem recebe, quem consegue desligar e por que não sai duas vezes no
+// mesmo dia.
+async function testDailyMessage() {
+  const admin = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => {
+    await db.exec("set role service_role");
+    try {
+      return (await db.query<T>(sql, params)).rows;
+    } finally {
+      await db.exec("reset role");
+    }
+  };
+
+  const desligados = await db.query<{ n: number }>(
+    "select count(*)::int as n from public.profiles where not daily_message",
+  );
+  check("a mensagem do dia começa ligada para todo mundo", desligados.rows[0]?.n === 0, desligados.rows);
+
+  await db.query(
+    `insert into public.push_subscriptions (endpoint, user_id, p256dh, auth) values
+       ('https://fcm.exemplo/ana', $1, 'chave', 'auth'),
+       ('https://fcm.exemplo/bruno', $2, 'chave', 'auth'),
+       ('https://fcm.exemplo/carlos', $3, 'chave', 'auth')`,
+    [ids.ana, ids.bruno, ids.carlos],
+  );
+
+  const alvos = async () =>
+    (await admin<{ endpoint: string }>("select endpoint from public.daily_message_targets()")).map(
+      ({ endpoint }) => endpoint,
+    );
+
+  const todos = await alvos();
+  check(
+    "quem autorizou notificação entra na lista de envio",
+    ["ana", "bruno", "carlos"].every((nome) => todos.includes(`https://fcm.exemplo/${nome}`)),
+    todos,
+  );
+
+  // Desligar pela tela de configurações.
+  await as(ids.ana, "update public.profiles set daily_message = false where id = $1", [ids.ana]);
+  const semAna = await alvos();
+  check(
+    "quem desliga para de receber",
+    !semAna.includes("https://fcm.exemplo/ana") && semAna.includes("https://fcm.exemplo/bruno"),
+    semAna,
+  );
+
+  // A RLS do perfil não deixa mexer na linha do outro: o update não acha a linha e não
+  // altera nada, em vez de estourar.
+  await as(ids.bruno, "update public.profiles set daily_message = false where id = $1", [ids.carlos]);
+  const carlosLigado = await admin<{ daily_message: boolean }>(
+    "select daily_message from public.profiles where id = $1",
+    [ids.carlos],
+  );
+  check("ninguém desliga a mensagem do outro", carlosLigado[0]?.daily_message === true, carlosLigado);
+
+  await db.query("update public.profiles set blocked_at = now() where id = $1", [ids.carlos]);
+  const semCarlos = await alvos();
+  check(
+    "perfil bloqueado não recebe",
+    !semCarlos.includes("https://fcm.exemplo/carlos"),
+    semCarlos,
+  );
+  await db.query("update public.profiles set blocked_at = null where id = $1", [ids.carlos]);
+
+  // `onboarded_at` é calculado pelo gatilho do perfil, então o jeito de deixar alguém no
+  // meio do cadastro é tirar um campo obrigatório.
+  await db.query("update public.profiles set bio = null where id = $1", [ids.bruno]);
+  const semBruno = await alvos();
+  check(
+    "quem não terminou o cadastro não recebe",
+    !semBruno.includes("https://fcm.exemplo/bruno"),
+    semBruno,
+  );
+  await db.query("update public.profiles set bio = 'Oi' where id = $1", [ids.bruno]);
+
+  await denied("usuário não lê a lista de envio", ids.ana, "select * from public.daily_message_targets()");
+  await denied("usuário não lê o histórico da mensagem do dia", ids.ana, "select * from public.daily_messages");
+  await denied(
+    "usuário não grava no histórico da mensagem do dia",
+    ids.ana,
+    "insert into public.daily_messages (message_key) values ('salmos-23-1')",
+  );
+
+  await admin("insert into public.daily_messages (message_key) values ('salmos-23-1')");
+  const hoje = await admin<{ sent_on: string; igual: boolean }>(
+    "select sent_on, sent_on = public.today_br() as igual from public.daily_messages",
+  );
+  check("o registro nasce com a data de Brasília", hoje[0]?.igual === true, hoje);
+
+  let repetiu = false;
+  try {
+    await admin("insert into public.daily_messages (message_key) values ('joao-3-16')");
+    repetiu = true;
+  } catch {
+    repetiu = false;
+  }
+  check("a mensagem do dia não sai duas vezes no mesmo dia", !repetiu);
+
+  // Estado de volta ao que era: o resto da suíte conta inscrições e perfis.
+  await db.query("delete from public.push_subscriptions where endpoint like 'https://fcm.exemplo/%'");
+  await db.query("delete from public.daily_messages");
+  await db.query("update public.profiles set daily_message = true");
 }
 
 // Bloqueio. Sem a fila de aprovação, é a única forma de tirar alguém da plataforma —

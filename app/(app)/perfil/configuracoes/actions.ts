@@ -19,6 +19,30 @@ const schema = z.object({
   userAgent: z.string().trim().max(400).nullable().catch(null),
 });
 
+/**
+ * Liga e desliga a mensagem do dia.
+ *
+ * Passa pelo cliente da pessoa, não pelo admin: a RLS do perfil já diz que cada um só
+ * altera a própria linha, e o grant de coluna (0024) garante que daqui não sai update em
+ * mais nada.
+ */
+export async function setDailyMessage(enabled: boolean) {
+  const { user } = await requireUser();
+
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("profiles")
+    .update({ daily_message: enabled })
+    .eq("id", user.id);
+
+  if (error) {
+    console.error("setDailyMessage", error);
+    return { ok: false };
+  }
+
+  return { ok: true };
+}
+
 export async function reportBug(_: FormState, formData: FormData): Promise<FormState> {
   // requireUser, e não requireMember: quem está travado no meio do onboarding é
   // justamente quem mais precisa conseguir avisar que algo quebrou.

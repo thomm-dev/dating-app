@@ -45,6 +45,8 @@ const SERVICE_KEY = sign({ role: "service_role", iss: "fake", exp: FAR_FUTURE })
 const vapid = webpush.generateVAPIDKeys();
 const pushLog = [];
 
+const CRON_SECRET = "segredo-do-cron-e2e";
+
 const APP_ENV = {
   NEXT_PUBLIC_SUPABASE_URL: `http://localhost:${PORT}`,
   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ANON_KEY,
@@ -54,6 +56,7 @@ const APP_ENV = {
   ABACATEPAY_API_KEY: "chave-falsa",
   ABACATEPAY_PRO_PRODUCT_ID: "prod_fake",
   ABACATEPAY_WEBHOOK_SECRET: WEBHOOK_SECRET,
+  CRON_SECRET: CRON_SECRET,
   NEXT_PUBLIC_VAPID_PUBLIC_KEY: vapid.publicKey,
   VAPID_PRIVATE_KEY: vapid.privateKey,
   VAPID_SUBJECT: "mailto:teste@exemplo.com",
@@ -721,6 +724,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname.startsWith("/__push/")) {
       pushLog.push({
+        // Qual aparelho recebeu. O corpo vem cifrado: o caminho é tudo o que o teste
+        // consegue conferir sobre o destino.
+        path: url.pathname,
         encoding: req.headers["content-encoding"],
         scheme: req.headers.authorization?.split(" ")[0],
         bytes: rawBody.length,

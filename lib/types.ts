@@ -92,6 +92,9 @@ export type Profile = {
   pref_skin_colors: string[];
   onboarded_at: string | null;
   app_installed_at: string | null;
+  // Receber a mensagem do dia. Antes da migration 0024 vem undefined: a tela trata como
+  // ligado, que é o default da coluna.
+  daily_message: boolean;
   // Login diário: sequência de dias e a carteira de super likes ganhos.
   login_streak: number;
   last_login_on: string | null;

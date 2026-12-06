@@ -8,6 +8,7 @@ import { BottomNav } from "@/components/bottom-nav";
 import { PRO_PRICE_LABEL } from "@/lib/config";
 import { requireUser } from "@/lib/dal";
 import { BugForm } from "./bug-form";
+import { DailyMessageToggle } from "./daily-message-toggle";
 
 export const metadata: Metadata = { title: "Configurações" };
 
@@ -37,6 +38,14 @@ async function Content() {
           <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
         </Link>
       </nav>
+
+      {/* Fica em Configurações, e não escondido num menu de notificação que o app não tem:
+          é o único aviso que o app manda sem a pessoa ter feito nada, e quem se incomoda
+          precisa achar o botão de desligar antes de desistir de todas as notificações.
+          `!== false` por causa de quem abrir a tela antes da migration 0024. */}
+      <section aria-label="Notificações" className="rounded-3xl bg-surface p-3">
+        <DailyMessageToggle enabled={profile.daily_message !== false} />
+      </section>
 
       {/* O formulário fica aberto, e não atrás de um link: um relato de bug que exige
           navegar até ele é um relato que ninguém escreve. */}
