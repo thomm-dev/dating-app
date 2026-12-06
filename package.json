@@ -13,6 +13,7 @@
     "test:e2e": "node tests/e2e/run.mjs",
     "admin:create": "tsx --env-file=.env.local scripts/create-admin.ts",
     "seed:demo": "tsx --env-file=.env.local scripts/seed-demo.ts",
+    "seed:videos": "tsx --env-file=.env.local scripts/seed-videos.ts",
     "seed:bots": "tsx --env-file=.env.local scripts/seed-bots.ts",
     "icons": "tsx scripts/generate-icons.ts"
   },

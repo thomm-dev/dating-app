@@ -57,6 +57,7 @@ O app abre em <http://localhost:3000> e o admin entra por `/entrar`.
 | `npm run admin:create -- <email>` | Cria um admin ou promove uma conta existente |
 | `npm run seed:demo` | Cria 8 perfis de exemplo. Rodar de novo faz metade deles curtir as contas reais, para mostrar o match |
 | `npm run seed:demo -- --remove` | Apaga os perfis de exemplo |
+| `npm run seed:videos` | Cadastra a lista curada de `scripts/videos.json` na aba Vídeos |
 | `npm run seed:bots` | Cria os perfis de apresentação com as mídias de `public/bot`. Rodar de novo renova os stories deles e faz os bots curtirem as contas reais |
 | `npm run seed:bots -- --remove` | Apaga os perfis de apresentação |
 | `npm run icons` | Gera os ícones do PWA em `public/icons` |
@@ -177,6 +178,17 @@ escolha de gosto:
 Título, autor e capa vêm do oEmbed da própria plataforma, e **nada disso é obrigatório**: se o
 endereço sair do ar, o admin preenche os campos e a aba continua. A capa é copiada para o
 Storage (`videos/`) porque a URL que o TikTok e o Instagram devolvem expira em horas.
+
+Para encher a aba de uma vez, `scripts/videos.json` traz uma lista curada de Shorts
+brasileiros de relacionamento cristão, vida cristã, conteúdo católico e louvor:
+
+```bash
+npm run seed:videos
+npm run seed:videos -- --remove
+```
+
+O script faz o mesmo caminho do painel, em lote, e rodar de novo não duplica nada. A lista
+é para começar, não para ficar: a graça da aba é ela mudar.
 
 Pausar em `/admin/videos` tira o vídeo da aba na hora — quem filtra é a RLS, não o app.
 
