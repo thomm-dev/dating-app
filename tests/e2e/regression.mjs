@@ -1151,6 +1151,42 @@ await sql(`update profiles set is_pro = false where id='${userId}'`);
   await user.getByRole("article").waitFor();
   check("deck mostra só quem combina", (await user.getByRole("article").getAttribute("aria-label")).startsWith("Aninha"));
 
+  // Curtida sem match avisa quem recebeu. Aqui é o único lugar do fluxo onde o deck tem
+  // uma pessoa só, então dá para saber quem está sendo curtido — e o aviso é o que faz
+  // essa pessoa voltar, porque fora da tela "Quem te curtiu" não havia como saber.
+  const aninhaId = (await sql("select id from profiles where nickname = 'Aninha'"))[0].id;
+  // A Aninha curtia o João desde a seção do Pro: sem desfazer isso, a curtida dele viraria
+  // match, e o aviso testado seria o outro.
+  await sql(`delete from swipes where swiper_id='${aninhaId}' and target_id='${userId}'`);
+
+  const aninhaDevice = createECDH("prime256v1");
+  aninhaDevice.generateKeys();
+  await sql(`insert into push_subscriptions (endpoint, user_id, p256dh, auth) values
+    ('${BACKEND}/__push/aninha', '${aninhaId}', '${aninhaDevice.getPublicKey("base64url")}', '${randomBytes(16).toString("base64url")}')`);
+
+  const pushesBefore = (await (await fetch(`${BACKEND}/__pushes`)).json()).length;
+  await user.reload();
+  await user.getByRole("article").waitFor();
+  await user.getByRole("button", { name: "Curtir" }).click();
+
+  let pushesAfter = pushesBefore;
+  for (let attempt = 0; attempt < 40 && pushesAfter === pushesBefore; attempt += 1) {
+    pushesAfter = (await (await fetch(`${BACKEND}/__pushes`)).json()).length;
+    if (pushesAfter === pushesBefore) await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  check("curtida sem match avisa quem foi curtido", pushesAfter === pushesBefore + 1, {
+    pushesBefore,
+    pushesAfter,
+  });
+  const liked = await sql(`select action from swipes where swiper_id='${userId}' and target_id='${aninhaId}'`);
+  check("a curtida que gerou o aviso foi gravada", liked[0]?.action === "like", liked);
+
+  // Devolve tudo: as seções seguintes contam com o deck cheio e com a curtida da Aninha.
+  await sql(`delete from swipes where swiper_id='${userId}' and target_id='${aninhaId}'`);
+  await sql(`insert into swipes (swiper_id, target_id, action) values ('${aninhaId}', '${userId}', 'like')
+    on conflict (swiper_id, target_id) do update set action = 'like'`);
+  await sql(`delete from push_subscriptions where endpoint like '%/__push/aninha'`);
+
   await sql(`update profiles set pref_churches = '{}', pref_skin_colors = '{}' where id='${userId}'`);
 }
 

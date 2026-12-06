@@ -142,3 +142,7 @@ export const MAX_EVENT_PHOTOS = 3;
 
 // Depois de "Agora não", o guia de instalação volta nesse intervalo até a pessoa instalar.
 export const INSTALL_REMINDER_DAYS = 3;
+
+// O mesmo para o pedido de notificação na home. Mais longo que o da instalação: sem
+// notificação a pessoa perde avisos, mas o app funciona; insistir toda semana basta.
+export const PUSH_REMINDER_DAYS = 7;

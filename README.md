@@ -1,6 +1,6 @@
 # Ágape
 
-MVP de um app de relacionamento para jovens cristãos: lista de espera, aprovação manual, perfil com vídeo e fotos, home com cards e stories, e assinatura Pro. Roda como PWA.
+MVP de um app de relacionamento para jovens cristãos: cadastro direto, perfil com vídeo e fotos, home com cards e stories, chat, eventos e assinatura Pro. Roda como PWA.
 
 Stack: Next.js 16, TypeScript, Tailwind 4, Supabase e AbacatePay.
 
@@ -8,15 +8,15 @@ Stack: Next.js 16, TypeScript, Tailwind 4, Supabase e AbacatePay.
 
 ## Como funciona
 
-1. A pessoa entra na lista de espera pela LP (`/`).
-2. O admin aprova em `/admin` e recebe um link de convite, que manda pelo WhatsApp.
-3. Pelo link (`/convite/[token]`), a pessoa cria a senha.
-4. Ela preenche o perfil (`/perfil/editar`). A home só abre com o perfil completo.
-5. Na home (`/inicio`), curte ou passa nos cards. Curtida dos dois lados vira match (`/matches`). Quem foi curtido não volta ao deck; quem foi passado reaparece depois de 7 dias.
-6. Qualquer pessoa posta quantos stories quiser. O dono vê quem viu e quem curtiu.
-7. Quem deu match conversa pelo chat do app (`/conversas/[id]`), sem precisar do Pro.
-8. Stories (ver e curtir), as métricas do perfil e a lista de quem curtiu (`/curtidas`) são de graça. O Pro (`/pro`) vende só o botão de WhatsApp.
-9. Em `/eventos`, qualquer pessoa cria eventos e confirma presença nos eventos dos outros.
+1. A pessoa se cadastra pela LP (`/`): nome, e-mail e WhatsApp.
+2. A tela da senha (`/convite/[token]`) abre na hora. Não há aprovação nem verificação de e-mail — o mesmo link também sai por e-mail, como segunda chance para quem fecha a aba antes de terminar. Quem esquece a senha depois troca em `/recuperar`.
+3. Ela preenche o perfil (`/perfil/editar`): vídeo e fotos, gostos, igreja, o que faz na igreja, filhos e escolaridade. A home só abre com o perfil completo.
+4. Na home (`/inicio`), curte ou passa nos cards. A curtida avisa quem recebeu, por notificação, e curtida dos dois lados vira match (`/matches`). Quem foi curtido não volta ao deck; quem foi passado reaparece depois de 7 dias.
+5. Qualquer pessoa posta quantos stories quiser. O dono vê quem viu e quem curtiu.
+6. Quem deu match conversa pelo chat do app (`/conversas/[id]`), sem precisar do Pro.
+7. No plano gratuito são `FREE_SWIPES_PER_DAY` swipes e `FREE_SUPER_LIKES_PER_DAY` super like por dia, e em `/curtidas` só aparece quem mandou super like — o resto da lista fica coberto. O Pro (`/pro`) abre a lista, libera o WhatsApp, deixa criar eventos, dá `PRO_SUPER_LIKES_PER_DAY` super likes por dia e tira os anúncios.
+8. Em `/eventos`, todo mundo vê e confirma presença. Criar evento é do Pro.
+9. Dentro do perfil de alguém dá para denunciar a pessoa, e em `/perfil/configuracoes` dá para relatar um problema. As duas filas chegam em `/admin/denuncias`, onde a equipe resolve ou bloqueia.
 10. O admin cadastra anúncios em `/admin/anuncios`. Eles entram entre os cards do deck, um a cada `ADS_EVERY` pessoas. Quem é Pro não recebe nenhum.
 
 ## Rodando localmente
@@ -63,8 +63,8 @@ O app abre em <http://localhost:3000> e o admin entra por `/entrar`.
 
 Rode `npm test` a cada mudança e `npm run test:e2e` antes de publicar. Toda correção de bug deve entrar com um teste que falharia sem ela.
 
-- **Banco** (`scripts/test-migration.ts`): repetição no deck, quem vê o quê nos stories, métricas, anúncios, preferências, chat, eventos e acesso direto às tabelas.
-- **Ponta a ponta** (`tests/e2e/regression.mjs`): do cadastro na LP ao cancelamento do Pro, passando por stories, métricas, chat, eventos e PWA.
+- **Banco** (`scripts/test-migration.ts`): repetição no deck, quem vê o quê nos stories, métricas, anúncios, preferências, chat, eventos, denúncias, relatos de problema, aviso de curtida e acesso direto às tabelas.
+- **Ponta a ponta** (`tests/e2e/regression.mjs`): do cadastro na LP ao cancelamento do Pro, passando por stories, métricas, chat, eventos, denúncia, configurações, recuperação de senha e PWA.
 
 A regressão usa o Chromium do Playwright: instale uma vez com `npx playwright-core install chromium`. Ela usa as migrations reais num Postgres em memória, com Supabase e AbacatePay simulados em `tests/e2e/fake-backend.mjs`, e gera o build em `.next-e2e`. Nada toca os serviços de verdade. As capturas de tela ficam em `tests/e2e/.output/shots`.
 
@@ -86,14 +86,17 @@ O cancelamento no AbacatePay é imediato e irreversível, e a tela do Pro avisa 
 
 ## Painel
 
-Três telas, com a navegação no topo de todas:
+Quatro telas, com a navegação no topo de todas:
 
 - **`/admin` — Métricas.** Cadastros, perfis completos, quem abriu o app e quando, divisão
   por gênero, faixa de idade, região e estado, e o funil por origem de tráfego. Os números
   saem das funções `admin_metrics`, `admin_daily`, `admin_sources` e `admin_logins`
   (migration 0019), que só a chave de serviço executa — a agregação acontece no banco para
   nenhum dado pessoal da base inteira precisar passar pelo servidor do app.
-- **`/admin/usuarios` — Lista.** Aprovados, ativos e bloqueados, como antes.
+- **`/admin/usuarios` — Lista.** Quem se cadastrou, quem completou o perfil e quem está bloqueado.
+- **`/admin/denuncias` — Denúncias e problemas.** As duas filas abrem no que ainda não foi
+  olhado. Em cada denúncia dá para bloquear a pessoa denunciada ali mesmo, e o card mostra
+  quantas denúncias ela já recebeu — é o número que diz se é caso isolado ou padrão.
 - **`/admin/anuncios` — Anúncios.**
 
 Cada gráfico traz "Ver os números", que abre a mesma informação em tabela: no celular não
@@ -168,7 +171,7 @@ O chat é só entre quem deu match, e desfazer o match fecha a conversa. As tabe
 
 Com a conversa aberta, o navegador consulta o Supabase a cada `CHAT_POLL_MS`, direto e sem passar pelo servidor do app. Uma mensagem conta como visualizada quando a conversa está aberta e visível.
 
-As notificações usam Web Push e dependem da autorização da pessoa, pedida em `/matches`. No iPhone, só funcionam com o app instalado na tela inicial. O texto da mensagem não vai na notificação, porque ela aparece na tela bloqueada.
+As notificações usam Web Push e dependem da autorização da pessoa, pedida na home e em `/matches`. No iPhone, só funcionam com o app instalado na tela inicial. Nem o texto da mensagem nem o nome de quem curtiu vão na notificação: ela aparece na tela bloqueada, e o nome de quem curtiu é justamente o que o Pro vende.
 
 Para ligar, gere as chaves e coloque nas variáveis `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` e `VAPID_SUBJECT`, inclusive na Vercel:
 
@@ -178,7 +181,7 @@ npx web-push generate-vapid-keys
 
 Sem elas, o app funciona normalmente e não oferece as notificações. Trocar as chaves invalida os aparelhos já inscritos.
 
-Os avisos de aprovação, novas mensagens, matches e pagamentos usam Resend. Configure `RESEND_API_KEY` e um `RESEND_FROM_EMAIL` de um domínio verificado no Resend. Sem essas variáveis, o app continua funcionando, mas os e-mails não são enviados.
+O link da senha, a recuperação de senha, novas mensagens, matches e pagamentos usam Resend. Configure `RESEND_API_KEY` e um `RESEND_FROM_EMAIL` de um domínio verificado no Resend. Sem essas variáveis, o app continua funcionando, mas os e-mails não são enviados.
 
 Para melhorar a entrega, verifique o domínio remetente no Resend e publique os registros SPF e DKIM indicados por ele. Configure também um DMARC no DNS, começando com uma política de monitoramento (`p=none`) antes de endurecê-la. Use endereço do seu próprio domínio como remetente, não um endereço gratuito.
 
@@ -191,6 +194,5 @@ Só quem criou edita e exclui, e essa pessoa já entra como confirmada. As fotos
 - Remover os perfis de exemplo com `npm run seed:demo -- --remove` e `npm run seed:bots -- --remove`. Para quem usa o app, eles parecem pessoas reais.
 - Apagar `public/bot`: tudo que fica em `public` é servido publicamente.
 - Publicar política de privacidade e termos. Crença religiosa e cor da pele são dados sensíveis na LGPD, e o tratamento pede consentimento específico.
-- Criar denúncia e bloqueio de perfis, de mensagens e de eventos.
-- Criar recuperação de senha por e-mail.
+- Criar denúncia de mensagens e de eventos. A de perfil já existe, e o bloqueio sai do painel.
 - Colocar limite de tentativas na LP e no login, que hoje têm só um honeypot na LP.

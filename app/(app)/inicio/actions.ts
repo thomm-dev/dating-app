@@ -41,6 +41,9 @@ export type SwipeResult =
 type SwipeRow = {
   status: SwipeStatus;
   match: boolean;
+  // Se esta curtida é nova. Curtir de novo quem já estava curtido devolve false, e é o que
+  // impede avisar a mesma pessoa duas vezes.
+  liked_now: boolean;
   pro: boolean;
   swipes_left: number | null;
   supers_left: number;
@@ -116,9 +119,43 @@ export async function recordSwipe(
     supers_bonus: row.supers_bonus ?? 0,
   };
 
-  // Limite estourado ou sem match: nada a notificar, e a tela decide o que mostrar pelo
-  // status.
-  if (row.status !== "ok" || !row.match) {
+  // Limite estourado: o swipe nem foi gravado, e a tela decide o que mostrar pelo status.
+  if (row.status !== "ok") {
+    return { ok: true, status: row.status, match: false, whatsapp: null, quota };
+  }
+
+  // Curtida sem match. Avisa quem recebeu, que até aqui só descobria abrindo a tela "Quem
+  // te curtiu" — e quem não passava por lá não ficava sabendo de nada.
+  //
+  // Sem o nome de quem curtiu, de propósito: no plano gratuito é justamente o que a
+  // assinatura vende, e nome em tela de bloqueio é lido por quem estiver por perto. O
+  // nome fica a um toque, na tela que a notificação abre.
+  //
+  // `liked_now` é o que impede a repetição: a action é alcançável por POST direto, e sem
+  // ele dez chamadas no mesmo alvo virariam dez notificações.
+  if (!row.match) {
+    if (row.liked_now) {
+      after(() =>
+        notifyUser(
+          parsed.data.targetId,
+          parsed.data.superLike
+            ? {
+                title: APP_NAME,
+                body: "Você recebeu um super like! Veja quem foi.",
+                url: "/curtidas",
+                // Tag própria: um super like não pode ser substituído no aparelho pelo
+                // aviso de uma curtida comum que chegar depois.
+                tag: "super-like",
+              }
+            : {
+                title: APP_NAME,
+                body: "Alguém curtiu o seu perfil.",
+                url: "/curtidas",
+                tag: "curtida",
+              },
+        ),
+      );
+    }
     return { ok: true, status: row.status, match: false, whatsapp: null, quota };
   }
 

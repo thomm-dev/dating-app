@@ -1006,7 +1006,25 @@ async function testReports() {
   const resolved = await admin<{ resolved_at: Date | null }>("select resolved_at from public.profile_reports");
   check("o painel marca a denúncia como resolvida", resolved[0]?.resolved_at !== null, resolved);
 
+  // Curtida nova: é o campo que decide se a notificação sai. A action é alcançável por
+  // POST direto, então "curtiu de novo" não pode valer como curtida nova — seriam dez
+  // notificações para a mesma pessoa com dez chamadas.
+  const likedNow = async (action: string) =>
+    (
+      await as<{ l: boolean }>(
+        ids.ana,
+        `select (public.record_swipe($1, '${action}')->>'liked_now')::boolean as l`,
+        [ids.bruno],
+      )
+    )[0].l;
+
+  check("curtida nova avisa quem recebeu", (await likedNow("like")) === true);
+  check("curtir de novo quem já estava curtido não avisa outra vez", (await likedNow("like")) === false);
+  check("passar não avisa ninguém", (await likedNow("pass")) === false);
+  check("voltar a curtir quem tinha sido dispensado avisa", (await likedNow("like")) === true);
+
   // Devolve o estado: o deck e os swipes da Ana são usados pelos testes seguintes.
+  await db.query("delete from public.swipes where swiper_id = $1", [ids.ana]);
   await db.query("delete from public.profile_reports where reporter_id = $1", [ids.ana]);
   await db.query("delete from public.bug_reports where user_id = $1", [ids.ana]);
   await db.query("delete from public.profiles where id = $1", [bento]);

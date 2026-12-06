@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { BottomNav } from "@/components/bottom-nav";
 import { GradientBackground } from "@/components/gradient-background";
 import { InstallPrompt } from "@/components/install-prompt";
+import { PushPrompt } from "@/components/push-prompt";
 import { Wordmark } from "@/components/wordmark";
 import {
   FREE_SUPER_LIKES_PER_DAY,
@@ -132,6 +133,11 @@ async function Content() {
           ];
         })}
       />
+
+      {/* Entre os stories e o deck, e dispensável: é a tela que todo mundo abre, e desde
+          que a curtida avisa, é aqui que se decide se a pessoa vai receber aviso de
+          alguma coisa. Quem fecha não vê de novo por uma semana. */}
+      <PushPrompt className="mx-4 mt-2" dismissible withInstallHint={false} />
 
       <Deck
         initialItems={deck?.items ?? []}
