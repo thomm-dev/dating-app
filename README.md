@@ -234,18 +234,37 @@ que alguém cria por uma tela. O banco só guarda qual mensagem saiu em qual dia
 (`daily_messages`), e é isso que evita repetir a frase da semana passada e enviar duas vezes
 no mesmo dia — a data é chave primária, então a segunda chamada para aqui.
 
-Quem dispara é o agendador em `vercel.json`, que chama `/api/cron/daily-message` às 10h UTC,
-ou seja 7h de Brasília. Para mudar o horário, mude o cron (`"0 10 * * *"`) — está em UTC, e o
-Brasil não tem horário de verão. No plano Hobby da Vercel o agendamento é aproximado: a
-chamada acontece em algum momento daquela hora, e só uma vez por dia.
+Quem dispara é um agendamento no GitHub (`.github/workflows/mensagem-do-dia.yml`), que chama
+`/api/cron/daily-message` às 10h UTC, ou seja 7h de Brasília. Fica lá, e não na Vercel, porque
+o cron de lá depende do plano da conta; o do GitHub não depende de nada além do repositório.
+Para mudar o horário, mude o cron do workflow — está em UTC, e o Brasil não tem horário de
+verão. Nenhum agendador é pontual: o GitHub pode atrasar alguns minutos, mais em horário de
+pico. Ele também desliga agendamentos de repositório parado por 60 dias.
+
+O workflow precisa de dois secrets no repositório (Settings > Secrets and variables >
+Actions): `APP_URL`, o endereço do app sem barra no final, e `CRON_SECRET`, o mesmo valor da
+variável na Vercel. Dá para disparar na mão pela aba Actions, em "Run workflow".
 
 A rota fica aberta na internet como qualquer outra, então ela exige `CRON_SECRET` em
-`Authorization: Bearer`. A Vercel manda esse cabeçalho sozinha quando a variável existe no
-projeto. **Sem a variável, a rota recusa tudo**, inclusive o agendador: é melhor o aviso não
-sair do que qualquer um poder notificar a base inteira. Para disparar na mão:
+`Authorization: Bearer`. **Sem a variável, a rota recusa tudo**, inclusive o agendador: é
+melhor o aviso não sair do que qualquer um poder notificar a base inteira. Para disparar na
+mão:
 
 ```bash
 curl -H "Authorization: Bearer $CRON_SECRET" https://SEU_DOMINIO/api/cron/daily-message
+```
+
+Repetir a chamada é seguro: a data é chave primária, então o segundo disparo do dia responde
+`skipped` sem enviar nada. Quem preferir não depender do GitHub pode agendar do próprio banco,
+com as extensões `pg_cron` e `pg_net` do Supabase:
+
+```sql
+select cron.schedule('mensagem-do-dia', '0 10 * * *', $$
+  select net.http_get(
+    url := 'https://SEU_DOMINIO/api/cron/daily-message',
+    headers := jsonb_build_object('Authorization', 'Bearer SEU_SEGREDO')
+  );
+$$);
 ```
 
 Cada pessoa desliga a mensagem do dia em `/perfil/configuracoes`, e começa ligada. O botão

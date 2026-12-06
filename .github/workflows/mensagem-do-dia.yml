@@ -1,0 +1,48 @@
+# Dispara a mensagem do dia.
+#
+# O agendador vive aqui, e não na Vercel: o cron de lá depende do plano, e este não depende
+# de nada além do repositório. A rota em si não muda — ela continua exigindo o CRON_SECRET,
+# e o banco continua recusando o segundo envio do mesmo dia, então um disparo repetido (por
+# atraso, por tentativa manual) não vira duas notificações.
+#
+# O GitHub desliga agendamentos de repositório parado por 60 dias. Enquanto houver commit,
+# ele roda.
+name: Mensagem do dia
+
+on:
+  # 10h UTC = 7h de Brasília. O Brasil não tem horário de verão, então a hora não muda no
+  # meio do ano. O GitHub não é pontual: pode atrasar alguns minutos, mais em horário de
+  # pico. Para um versículo de manhã, serve.
+  schedule:
+    - cron: "0 10 * * *"
+  # Para disparar na mão pela aba Actions, quando quiser conferir.
+  workflow_dispatch:
+
+jobs:
+  enviar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Chamar a rota do app
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${APP_URL:-}" ] || [ -z "${CRON_SECRET:-}" ]; then
+            echo "Faltam os secrets APP_URL e CRON_SECRET no repositório."
+            exit 1
+          fi
+
+          status=$(curl -sS --max-time 120 \
+            -o resposta.json -w "%{http_code}" \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${APP_URL%/}/api/cron/daily-message")
+
+          echo "HTTP ${status}"
+          cat resposta.json
+          echo
+
+          # Falha visível na aba Actions: uma mensagem que não sai em silêncio é uma
+          # mensagem que ninguém descobre que parou.
+          test "${status}" = "200"

@@ -16,7 +16,8 @@ export const maxDuration = 60;
 /**
  * A mensagem do dia.
  *
- * Chamada uma vez por manhã pelo agendador (`vercel.json`). Quem garante que sai uma só vez
+ * Chamada uma vez por manhã pelo agendamento do GitHub
+ * (`.github/workflows/mensagem-do-dia.yml`). Quem garante que sai uma só vez
  * é o banco, não o agendador: a data é chave primária de `daily_messages`, então a segunda
  * chamada do mesmo dia — tentativa repetida, deploy no meio, dedo no curl — bate no índice
  * único e para aqui.
